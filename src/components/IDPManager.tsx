@@ -36,7 +36,9 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedYear, setSelectedYear] = useState<number | 'All'>(new Date().getFullYear());
     const [onlyNotReviewedThisMonth, setOnlyNotReviewedThisMonth] = useState(false);
-    const [onlyPendingHrApproval, setOnlyPendingHrApproval] = useState(false);
+    // HR opens the list on what needs their action: plans waiting for HR approval.
+    const [onlyPendingHrApproval, setOnlyPendingHrApproval] = useState(true);
+    const [onlyDraft, setOnlyDraft] = useState(false);
     const [showArchived, setShowArchived] = useState(false);
 
     const fetchPlans = async () => {
@@ -61,6 +63,7 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
         if (!showArchived && p.is_archived) return false;
         if (onlyNotReviewedThisMonth && (p.status !== 'Approved' || p.is_archived || isReviewedThisMonth(p))) return false;
         if (onlyPendingHrApproval && p.status !== 'Pending') return false;
+        if (onlyDraft && p.status !== 'Draft') return false;
         return true;
     });
 
@@ -94,6 +97,7 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
         setSearchQuery('');
         setOnlyNotReviewedThisMonth(false);
         setOnlyPendingHrApproval(false);
+        setOnlyDraft(false);
         if (plan.is_archived) setShowArchived(true);
         if (expandedId !== plan.id) toggleExpand(plan.id);
         setTimeout(() => document.getElementById(`idp-plan-${plan.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
@@ -561,10 +565,16 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
                     {years.map(y => <option key={y} value={y}>{y}</option>)}
                 </select>
                 <button
-                    onClick={() => setOnlyPendingHrApproval(v => !v)}
+                    onClick={() => { setOnlyPendingHrApproval(v => !v); setOnlyDraft(false); }}
                     className={`px-4 py-3 rounded-2xl text-sm font-semibold border transition-colors ${onlyPendingHrApproval ? 'bg-amber-600 border-amber-600 text-white' : 'bg-white border-gray-100 text-gray-600 hover:border-amber-200'}`}
                 >
                     {t('admin.pendingHrApprovalFilter')}
+                </button>
+                <button
+                    onClick={() => { setOnlyDraft(v => !v); setOnlyPendingHrApproval(false); }}
+                    className={`px-4 py-3 rounded-2xl text-sm font-semibold border transition-colors ${onlyDraft ? 'bg-slate-600 border-slate-600 text-white' : 'bg-white border-gray-100 text-gray-600 hover:border-slate-300'}`}
+                >
+                    {t('admin.draftFilter')}
                 </button>
                 <button
                     onClick={() => setOnlyNotReviewedThisMonth(v => !v)}

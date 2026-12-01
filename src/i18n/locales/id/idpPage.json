@@ -119,6 +119,7 @@
     "reviewStripLabel": "Riwayat review bulanan:",
     "notReviewedThisMonthFilter": "Belum direview bulan ini",
     "pendingHrApprovalFilter": "Belum disetujui HR",
+    "draftFilter": "Draft",
     "reviewedThisMonth": "Sudah direview bulan ini",
     "notReviewedThisMonth": "Belum direview bulan ini",
     "hrNoteLabel": "Catatan HR untuk Karyawan",

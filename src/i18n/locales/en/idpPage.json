@@ -119,6 +119,7 @@
     "reviewStripLabel": "Monthly review history:",
     "notReviewedThisMonthFilter": "Not reviewed this month",
     "pendingHrApprovalFilter": "Pending HR approval",
+    "draftFilter": "Draft",
     "reviewedThisMonth": "Reviewed this month",
     "notReviewedThisMonth": "Not reviewed this month",
     "hrNoteLabel": "HR Note for Employee",
