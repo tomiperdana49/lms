@@ -25,7 +25,9 @@
   "filters": {
     "searchPlaceholder": "Search employee, title, or vendor...",
     "allYears": "ALL YEARS",
-    "allCategories": "ALL CATEGORIES"
+    "allCategories": "ALL CATEGORIES",
+    "allStatuses": "ALL STATUSES",
+    "pendingHr": "Awaiting HR Approval"
   },
   "list": {
     "empty": "No matching requests found",

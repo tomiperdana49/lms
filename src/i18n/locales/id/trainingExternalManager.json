@@ -25,7 +25,9 @@
   "filters": {
     "searchPlaceholder": "Cari karyawan, judul, atau vendor...",
     "allYears": "SEMUA TAHUN",
-    "allCategories": "SEMUA KATEGORI"
+    "allCategories": "SEMUA KATEGORI",
+    "allStatuses": "SEMUA STATUS",
+    "pendingHr": "Belum Disetujui HR"
   },
   "list": {
     "empty": "Tidak ada permintaan yang cocok ditemukan",

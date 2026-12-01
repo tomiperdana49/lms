@@ -23,6 +23,7 @@ import {
     ClipboardList,
     ClipboardCheck,
     Receipt,
+    ListChecks,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useTranslation } from 'react-i18next';
@@ -91,6 +92,8 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
     const [selectedBranch, setSelectedBranch] = useState<string>('All Branches');
     const [branches, setBranches] = useState<string[]>(['All Branches']);
     const [selectedCategory, setSelectedCategory] = useState<string>('All Categories');
+    // 'All' or one of the card statuses (PENDING_SUPERVISOR, PENDING_HR, APPROVED, REJECTED)
+    const [selectedStatus, setSelectedStatus] = useState<string>('All');
     const categoryOptions = ['Sertifikat', 'Training', 'Modul'];
     const [searchQuery, setSearchQuery] = useState('');
     const [statusDrilldown, setStatusDrilldown] = useState<'PENDING' | 'APPROVED' | null>(null);
@@ -454,6 +457,8 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
         if (selectedBranch !== 'All Branches' && empBranch !== selectedBranch) return false;
 
         if (selectedCategory !== 'All Categories' && req.employeeRole !== selectedCategory) return false;
+
+        if (selectedStatus !== 'All' && req.status !== selectedStatus) return false;
 
         const lowerSearch = searchQuery.toLowerCase();
         return (
@@ -1128,7 +1133,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                     />
                 </div>
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                     <div className="flex items-center gap-2 bg-slate-50 pl-1 pr-3 py-1 rounded-2xl border border-slate-100 min-w-0">
                         <div className="w-10 h-10 shrink-0 flex items-center justify-center bg-white rounded-xl shadow-sm text-slate-400">
                             <Filter size={16} />
@@ -1158,6 +1163,24 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                             {categoryOptions.map(c => (
                                 <option key={c} value={c}>{t(`categoryLabels.${c}`, { defaultValue: c }).toUpperCase()}</option>
                             ))}
+                        </select>
+                        <ChevronDown size={14} className="shrink-0 text-slate-400 pointer-events-none" />
+                    </div>
+
+                    <div className="flex items-center gap-2 bg-slate-50 pl-1 pr-3 py-1 rounded-2xl border border-slate-100 min-w-0">
+                        <div className="w-10 h-10 shrink-0 flex items-center justify-center bg-white rounded-xl shadow-sm text-slate-400">
+                            <ListChecks size={16} />
+                        </div>
+                        <select
+                            value={selectedStatus}
+                            onChange={(e) => setSelectedStatus(e.target.value)}
+                            className="appearance-none bg-transparent flex-1 min-w-0 px-2 py-2 rounded-xl font-black text-slate-600 text-[10px] outline-none tracking-widest cursor-pointer truncate"
+                        >
+                            <option value="All">{t('filters.allStatuses')}</option>
+                            <option value="PENDING_HR">{t('filters.pendingHr').toUpperCase()}</option>
+                            <option value="PENDING_SUPERVISOR">{t('statusBadge.reviewSupervisor').toUpperCase()}</option>
+                            <option value="APPROVED">{t('statusBadge.approved').toUpperCase()}</option>
+                            <option value="REJECTED">{t('statusBadge.rejected').toUpperCase()}</option>
                         </select>
                         <ChevronDown size={14} className="shrink-0 text-slate-400 pointer-events-none" />
                     </div>
