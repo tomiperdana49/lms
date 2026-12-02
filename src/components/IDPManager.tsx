@@ -323,7 +323,7 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
         setCell(1, 5, full.join_date_label || '', VALUE_CELL_STYLE);
 
         mergeRange(2, 0, 2, 5, 'Pencapaian / Prestasi Kerja', SECTION_CELL_STYLE);
-        mergeRange(3, 0, 3, 5, 'Apa pencapaian / prestasi kamu selama 3-12 bulan ke belakang?', QUESTION_CELL_STYLE);
+        mergeRange(3, 0, 3, 5, 'Apa pencapaian atau perkembangan penting yang telah kamu capai dalam pekerjaan selama 1 tahun terakhir?', QUESTION_CELL_STYLE);
         mergeRange(4, 0, 10, 5, full.achievements || '', VALUE_CELL_STYLE);
 
         mergeRange(11, 0, 11, 5, 'Tujuan / Aspirasi Karir (Goal)', SECTION_CELL_STYLE);
