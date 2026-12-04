@@ -122,5 +122,13 @@
     "statusRejected": "ditolak",
     "updateFailed": "Gagal memperbarui permintaan",
     "updateError": "Terjadi kesalahan saat memperbarui permintaan"
+  },
+  "teamFilter": {
+    "all": "Semua",
+    "pending": "Belum Disetujui",
+    "pendingHr": "Menunggu HR",
+    "approved": "Disetujui",
+    "rejected": "Ditolak",
+    "empty": "Tidak ada pengajuan dengan status ini."
   }
 }

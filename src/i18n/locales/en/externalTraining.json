@@ -122,5 +122,13 @@
     "statusRejected": "rejected",
     "updateFailed": "Failed to update request",
     "updateError": "An error occurred while updating the request"
+  },
+  "teamFilter": {
+    "all": "All",
+    "pending": "Not Yet Approved",
+    "pendingHr": "Awaiting HR",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "empty": "No requests with this status."
   }
 }

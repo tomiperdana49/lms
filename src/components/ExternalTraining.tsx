@@ -40,6 +40,15 @@ interface ExternalTrainingProps {
  focusRequestId?: number | null;
 }
 
+type TeamStatusFilter = 'All' | 'Pending' | 'Approved' | 'Processed' | 'Rejected';
+const TEAM_STATUS_FILTERS: { value: TeamStatusFilter; labelKey: string }[] = [
+ { value: 'All', labelKey: 'teamFilter.all' },
+ { value: 'Pending', labelKey: 'teamFilter.pending' },
+ { value: 'Approved', labelKey: 'teamFilter.pendingHr' },
+ { value: 'Processed', labelKey: 'teamFilter.approved' },
+ { value: 'Rejected', labelKey: 'teamFilter.rejected' },
+];
+
 export default function ExternalTraining({ currentUser, isManagementMode, defaultTab, focusRequestId }: ExternalTrainingProps) {
  const { t } = useTranslation('externalTraining');
  const isSupervisor = !!currentUser?.isSupervisor;
@@ -54,6 +63,9 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  }, [activeTab, isSupervisor]);
  const [requests, setRequests] = useState<ExternalTrainingRequest[]>([]);
  const [teamRequests, setTeamRequests] = useState<ExternalTrainingRequest[]>([]);
+ // Team Approvals status filter - 'Pending' is what still waits for this leader's own approval.
+ const [teamStatusFilter, setTeamStatusFilter] = useState<TeamStatusFilter>('All');
+ const filteredTeamRequests = teamStatusFilter === 'All' ? teamRequests : teamRequests.filter(r => r.status === teamStatusFilter);
  const [expandedRequestIds, setExpandedRequestIds] = useState<Set<number>>(new Set());
  const toggleRequestDetail = (id: number) => {
  setExpandedRequestIds(prev => {
@@ -746,8 +758,30 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  <p className="text-slate-500 max-w-sm mx-auto">{t('empty.allCaughtUpMessage')}</p>
  </div>
  ) : (
+ <>
+ <div className="flex flex-wrap gap-2">
+ {TEAM_STATUS_FILTERS.map(({ value, labelKey }) => {
+ const count = value === 'All' ? teamRequests.length : teamRequests.filter(r => r.status === value).length;
+ const active = teamStatusFilter === value;
+ return (
+ <button
+ key={value}
+ type="button"
+ onClick={() => setTeamStatusFilter(value)}
+ className={`px-4 py-1.5 rounded-full text-sm font-semibold border transition-colors ${active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:text-blue-700'}`}
+ >
+ {t(labelKey)} <span className={active ? 'text-blue-100' : 'text-slate-400'}>({count})</span>
+ </button>
+ );
+ })}
+ </div>
+ {filteredTeamRequests.length === 0 ? (
+ <div className="text-center py-12 bg-white rounded-3xl border border-dashed border-slate-300 text-slate-500">
+ {t('teamFilter.empty')}
+ </div>
+ ) : (
  <div className="grid gap-6">
- {teamRequests.map(req => (
+ {filteredTeamRequests.map(req => (
  <div key={req.id} id={`etr-request-${req.id}`} className={`group bg-white rounded-3xl p-6 shadow-sm hover:shadow-xl transition-all duration-300 border flex flex-col md:flex-row justify-between gap-6 relative overflow-hidden scroll-mt-6 ${req.id === focusRequestId ? 'border-blue-400 ring-2 ring-blue-200' : 'border-slate-100 hover:border-blue-100'}`}>
  {/* Decorative background element */}
  <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-bl from-blue-50 to-transparent rounded-bl-full opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
@@ -856,6 +890,8 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  ))
  }
  </div>
+ )}
+ </>
  )}
  </div>
  )}
