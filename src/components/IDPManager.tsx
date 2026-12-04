@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Target, Search, ChevronDown, Download, Upload, Clock, CheckCircle, XCircle, MessageSquare, Trash2, Pencil, Plus, Lock } from 'lucide-react';
+import { Target, Search, ChevronDown, Download, Upload, Clock, CheckCircle, XCircle, MessageSquare, Trash2, Pencil, Plus, Lock, CalendarClock } from 'lucide-react';
 // xlsx-js-style (a styling-capable fork of SheetJS, already used by TrainingInternalList.tsx for
 // its own styled exports) - plain 'xlsx' can't write the fills/borders/merges the IDP export
 // below needs to match the company's original spreadsheet template.
@@ -9,6 +9,8 @@ import { API_BASE_URL } from '../config';
 import type { IDPPlan, IDPActionItem } from '../types';
 import IDPDetailInfoTable from './IDPDetailInfoTable';
 import IDPReviewMonthStrip from './IDPReviewMonthStrip';
+import { isReviewedThisPeriod } from '../utils/idpReviewCadence';
+import IDPReviewCadenceSettings from './IDPReviewCadenceSettings';
 import { MandatoryProgressCheck, MandatoryProgressNote } from './IDPMandatoryProgress';
 import { idpLabelCell, idpValueCell, idpSectionHeaderCell, idpContentCell } from './idpTableStyles';
 import { parseIdpSheet } from './idpImportParser';
@@ -23,12 +25,6 @@ interface IDPManagerProps {
 
 const MANDATORY_TARGET_HOURS = 48;
 
-// Whether the plan already has a supervisor review logged for the current calendar month.
-const isReviewedThisMonth = (plan: IDPPlan): boolean => {
-    const now = new Date();
-    const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    return (plan.reviewed_year_months || '').split(',').includes(currentKey);
-};
 
 export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
     const { t } = useTranslation('idpPage');
@@ -40,6 +36,7 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
     const [onlyPendingHrApproval, setOnlyPendingHrApproval] = useState(true);
     const [onlyDraft, setOnlyDraft] = useState(false);
     const [showArchived, setShowArchived] = useState(false);
+    const [cadenceSettingsOpen, setCadenceSettingsOpen] = useState(false);
 
     const fetchPlans = async () => {
         try {
@@ -61,7 +58,7 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
         // Archived plans (resigned employees) stay out of the list unless asked for, and never count
         // as "not reviewed this month" - there's no one left to review.
         if (!showArchived && p.is_archived) return false;
-        if (onlyNotReviewedThisMonth && (p.status !== 'Approved' || p.is_archived || isReviewedThisMonth(p))) return false;
+        if (onlyNotReviewedThisMonth && (p.status !== 'Approved' || p.is_archived || isReviewedThisPeriod(p))) return false;
         if (onlyPendingHrApproval && p.status !== 'Pending') return false;
         if (onlyDraft && p.status !== 'Draft') return false;
         return true;
@@ -549,9 +546,15 @@ export default function IDPManager({ userName, focusPlanId }: IDPManagerProps) {
                     <button onClick={() => idpImportInputRef.current?.click()} className="flex items-center gap-2 px-5 py-3 rounded-2xl text-xs font-black tracking-widest bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 transition-all">
                         <Upload size={16} /> IMPORT
                     </button>
+                    <button onClick={() => setCadenceSettingsOpen(true)} className="flex items-center gap-2 px-5 py-3 rounded-2xl text-xs font-black tracking-widest bg-white border border-gray-200 text-gray-700 shadow-sm hover:border-indigo-300 transition-all">
+                        <CalendarClock size={16} /> {t('cadence.button')}
+                    </button>
                     <button onClick={exportExcel} className="flex items-center gap-2 px-5 py-3 rounded-2xl text-xs font-black tracking-widest bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 transition-all">
                         <Download size={16} /> EXPORT
                     </button>
+                    {cadenceSettingsOpen && (
+                        <IDPReviewCadenceSettings onClose={() => setCadenceSettingsOpen(false)} onSaved={fetchPlans} />
+                    )}
                 </div>
             </div>
 

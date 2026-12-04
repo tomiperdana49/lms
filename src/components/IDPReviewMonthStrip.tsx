@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import type { IDPPlan } from '../types';
+import { idpReviewCadence } from '../utils/idpReviewCadence';
 
 // Builds the monthly review strip: one entry per calendar month of the plan's period year, from
 // January - or from the employee's join month when they joined during that year - through the
@@ -40,23 +41,41 @@ const reviewMonthStrip = (plan: IDPPlan): { key: string; month: number; reviewed
     return months;
 };
 
-// Monthly review history row shown on an approved plan's card, in both the HR (IDPManager) and the
+// Groups the monthly strip into the plan's review periods: "3-4" covers March-April for a plan
+// reviewed every 2 months, and counts as reviewed when either month has a review.
+const reviewPeriodStrip = (plan: IDPPlan): { key: string; label: string; reviewed: boolean }[] => {
+    const c = idpReviewCadence(plan);
+    const periods: { key: string; label: string; reviewed: boolean }[] = [];
+    for (const { key, month, reviewed } of reviewMonthStrip(plan)) {
+        const start = Math.floor((month - 1) / c) * c + 1;
+        const periodKey = `${key.slice(0, 4)}-${start}`;
+        const last = periods[periods.length - 1];
+        if (last && last.key === periodKey) { last.reviewed ||= reviewed; continue; }
+        periods.push({ key: periodKey, label: c > 1 ? `${start}-${start + c - 1}` : String(start), reviewed });
+    }
+    return periods;
+};
+
+// Review history row (one dot per month, or per 2-3 month period for units HR set so) shown on an approved plan's card, in both the HR (IDPManager) and the
 // leader's team view (IDPPage). Needs reviewed_year_months / employee_join_date on the plan.
 export default function IDPReviewMonthStrip({ plan, className = 'mt-3' }: { plan: IDPPlan; className?: string }) {
     const { t } = useTranslation('idpPage');
     if (plan.status !== 'Approved') return null;
-    const strip = reviewMonthStrip(plan);
+    const strip = reviewPeriodStrip(plan);
+    const cadence = idpReviewCadence(plan);
     if (strip.length === 0) return null;
     return (
         <div className={`${className} flex items-center flex-wrap gap-2`}>
-            <span className="text-xs font-semibold text-gray-400">{t('admin.reviewStripLabel')}</span>
-            {strip.map(({ key, month, reviewed }) => (
+            <span className="text-xs font-semibold text-gray-400">
+                {cadence > 1 ? t('admin.reviewStripLabelEvery', { count: cadence }) : t('admin.reviewStripLabel')}
+            </span>
+            {strip.map(({ key, label, reviewed }) => (
                 <span
                     key={key}
                     title={reviewed ? t('admin.reviewedThisMonth') : t('admin.notReviewedThisMonth')}
-                    className={`w-6 h-6 flex items-center justify-center rounded-full text-[11px] font-bold text-white shrink-0 ${reviewed ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                    className={`h-6 flex items-center justify-center rounded-full text-[11px] font-bold text-white shrink-0 ${cadence > 1 ? 'px-2' : 'w-6'} ${reviewed ? 'bg-emerald-500' : 'bg-rose-500'}`}
                 >
-                    {month}
+                    {label}
                 </span>
             ))}
         </div>

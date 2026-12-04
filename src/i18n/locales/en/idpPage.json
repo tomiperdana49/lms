@@ -117,11 +117,11 @@
     "empty": "No matching IDPs found.",
     "noReviews": "No reviews yet.",
     "reviewStripLabel": "Monthly review history:",
-    "notReviewedThisMonthFilter": "Not reviewed this month",
+    "notReviewedThisMonthFilter": "Not reviewed this period",
     "pendingHrApprovalFilter": "Pending HR approval",
     "draftFilter": "Draft",
-    "reviewedThisMonth": "Reviewed this month",
-    "notReviewedThisMonth": "Not reviewed this month",
+    "reviewedThisMonth": "Reviewed in this period",
+    "notReviewedThisMonth": "Not reviewed in this period",
     "hrNoteLabel": "HR Note for Employee",
     "hrNoteHint": "Let them know what's missing or what needs to be added to this IDP. This note is visible to the employee and their supervisor.",
     "hrNotePlaceholder": "e.g. The career goal is still too generic, please make it more specific...",
@@ -129,6 +129,23 @@
     "downloadOne": "Download this employee's IDP",
     "archivedBadge": "Archived (Resigned)",
     "showArchivedFilter": "Show archived",
-    "archivedNotice": "This IDP is archived because the employee has resigned. Its data is kept and can still be read, but it can no longer be changed."
+    "archivedNotice": "This IDP is archived because the employee has resigned. Its data is kept and can still be read, but it can no longer be changed.",
+    "reviewStripLabelEvery_one": "Review history (every {{count}} month):",
+    "reviewStripLabelEvery_other": "Review history (every {{count}} months):"
+  },
+  "cadence": {
+    "button": "REVIEW SCHEDULE",
+    "title": "IDP Review Schedule per Unit",
+    "subtitle": "Set how often leaders must review their team's IDPs in each unit. Periods follow the calendar (every 2 months = Jan–Feb, Mar–Apr, ...), and one review in a period is enough.",
+    "searchPlaceholder": "Search unit...",
+    "summary_one": "{{count}} unit uses a custom schedule. Other units are reviewed every month.",
+    "summary_other": "{{count}} units use a custom schedule. Other units are reviewed every month.",
+    "loading": "Loading...",
+    "empty": "No matching units.",
+    "employeeCount_one": "{{count}} active employee",
+    "employeeCount_other": "{{count}} active employees",
+    "option_other": "Every {{count}} months",
+    "close": "Close",
+    "optionMonthly": "Every month"
   }
 }

@@ -2562,16 +2562,21 @@ const computeLeaderboard = async (year) => {
     // it counts only once done - early work earns credit, pending work isn't held against anyone.
     const inProgressTask = (employeeId, key, isDone) => { if (isDone) task(employeeId, key, true); };
 
-    // IDP - each month of each Approved plan, from approval to now, is one monthly review to log.
+    // IDP - each review period of each Approved plan (a month, or 2-3 months for units HR set so -
+    // see IDP REVIEW CADENCE), from approval to now, is one review to log.
     const reviewedMonths = new Set((await query(`SELECT idp_id, DATE_FORMAT(review_date, '%Y-%m') AS ym FROM idp_reviews`)).map(r => `${r.idp_id}|${r.ym}`));
     for (const plan of await query(
-        `SELECT id, employee_id, COALESCE(approved_date, created_by_date) AS start FROM idp_plans
-         WHERE status = 'Approved' AND period_year = ?`, [year]
+        `SELECT p.id, p.employee_id, COALESCE(p.approved_date, p.created_by_date) AS start, ${idpCadenceSql('p')} AS cadence
+         FROM idp_plans p WHERE p.status = 'Approved' AND p.period_year = ?`, [year]
     )) {
+        const cadence = normalizeIdpCadence(plan.cadence);
         const firstMonth = plan.start && yearOf(plan.start) === year ? new Date(plan.start).getMonth() + 1 : 1;
-        for (let m = firstMonth; m <= lastMonth; m++) {
-            const record = isCurrentYear && m === lastMonth ? inProgressTask : task;
-            record(plan.employee_id, 'idp', reviewedMonths.has(`${plan.id}|${year}-${pad2(m)}`));
+        for (let s = idpReviewPeriod(year, firstMonth, cadence).startMonth; s <= lastMonth; s += cadence) {
+            const { endMonth } = idpReviewPeriod(year, s, cadence);
+            let reviewed = false;
+            for (let m = s; m <= endMonth; m++) if (reviewedMonths.has(`${plan.id}|${year}-${pad2(m)}`)) reviewed = true;
+            const record = isCurrentYear && endMonth >= lastMonth ? inProgressTask : task;
+            record(plan.employee_id, 'idp', reviewed);
         }
     }
 
@@ -4931,22 +4936,23 @@ const NUSAWORK_TASK_DONE_CHECKS = {
     // new employee the year the task was sent.
     idp_new_employee: async (tasks) => closeSubmittedIdpTasks(tasks, t => new Date(t.created_at).getFullYear()),
     idp_staff_empty: async (tasks) => closeSubmittedIdpTasks(tasks, t => Number(String(t.reference).slice(0, 4))),
-    // Leader's monthly review task: done once every IDP it listed has a review that month (or is no
-    // longer an Approved plan to review).
+    // Leader's review task (sent in the last month of a review period): done once every IDP it listed
+    // has a review in its period (see IDP REVIEW CADENCE), or is no longer an Approved plan to review.
     idp_review: async (tasks) => {
         const done = new Map();
         for (const t of tasks) {
             const match = String(t.reference).match(/^(\d{4})-(\d{2})$/);
             const planIds = splitRefIds(t.ref_ids);
             if (!match || planIds.length === 0) continue;
-            const lastDay = new Date(Date.UTC(Number(match[1]), Number(match[2]), 0)).getUTCDate();
-            const [{ pending }] = await query(
-                `SELECT COUNT(*) AS pending FROM idp_plans p
-                 WHERE p.id IN (?) AND p.status = 'Approved'
-                   AND NOT EXISTS (SELECT 1 FROM idp_reviews r WHERE r.idp_id = p.id AND r.review_date BETWEEN ? AND ?)`,
-                [planIds, `${t.reference}-01`, `${t.reference}-${pad2(lastDay)}`]
+            const plans = await query(
+                `SELECT p.id, ${idpCadenceSql('p')} AS cadence FROM idp_plans p WHERE p.id IN (?) AND p.status = 'Approved'`,
+                [planIds]
             );
-            if (Number(pending) === 0) done.set(t.id, 'Semua IDP tim sudah direview bulan ini di LMS.');
+            let pending = 0;
+            for (const p of plans) {
+                if (await countIdpReviewsInPeriod(p.id, idpReviewPeriod(Number(match[1]), Number(match[2]), p.cadence)) === 0) pending++;
+            }
+            if (pending === 0) done.set(t.id, 'Semua IDP tim sudah direview untuk periode ini di LMS.');
         }
         return done;
     },
@@ -8163,6 +8169,32 @@ const IDP_MANDATORY_ACTION = {
 const IDP_MIN_ACTION_PLAN_ITEMS = 4;
 
 const INDO_MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+// --- IDP REVIEW CADENCE ---
+// How often leaders review an IDP is set by HR per unit (the employee's organization_name, see the
+// idp_review_cadences table): every 1, 2 or 3 months, 1 when the unit isn't set. Periods follow the
+// calendar (2 = Jan-Feb, Mar-Apr, ...; 3 = quarters) and one review anywhere in a period covers it.
+const IDP_REVIEW_CADENCE_OPTIONS = [1, 2, 3];
+const normalizeIdpCadence = (months) => (IDP_REVIEW_CADENCE_OPTIONS.includes(Number(months)) ? Number(months) : 1);
+// SQL expression for a plan's cadence in months; `alias` is the idp_plans table alias.
+const idpCadenceSql = (alias) => `COALESCE((
+    SELECT c.months FROM idp_review_cadences c JOIN employees e ON e.organization_name = c.organization_name
+    WHERE e.id_employee = ${alias}.employee_id ORDER BY e.deleted_at IS NULL DESC LIMIT 1
+), 1)`;
+// The review period containing `month` (1-12) of `year`, for a cadence of `cadence` months.
+const idpReviewPeriod = (year, month, cadence) => {
+    const c = normalizeIdpCadence(cadence);
+    const startMonth = Math.floor((month - 1) / c) * c + 1;
+    const endMonth = startMonth + c - 1;
+    const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
+    return { startMonth, endMonth, start: `${year}-${pad2(startMonth)}-01`, end: `${year}-${pad2(endMonth)}-${pad2(lastDay)}` };
+};
+const idpReviewPeriodLabel = (year, { startMonth, endMonth }) => (startMonth === endMonth
+    ? `${INDO_MONTHS[startMonth - 1]} ${year}`
+    : `${INDO_MONTHS[startMonth - 1]}-${INDO_MONTHS[endMonth - 1]} ${year}`);
+const countIdpReviewsInPeriod = async (idpId, period) => Number((await query(
+    'SELECT COUNT(*) AS n FROM idp_reviews WHERE idp_id = ? AND review_date BETWEEN ? AND ?', [idpId, period.start, period.end]
+))[0].n);
 const formatIndoDate = (dateVal) => {
     if (!dateVal) return '';
     const d = new Date(dateVal);
@@ -8506,8 +8538,9 @@ const runNewEmployeeIdpReminders = async () => {
 const IDP_REVIEW_REMINDER_DAYS_BEFORE_MONTH_END = 7;
 
 // Monthly, from H-7 before month end: every leader with an Approved IDP (current year) on their
-// team that has no review logged this month gets ONE Nusawork task listing those employees, due at
-// month end. Safe to run repeatedly - sendReminderTicketOnce allows one task per leader per month and
+// team whose review period (see IDP REVIEW CADENCE) ends this month and has no review logged in it
+// gets ONE Nusawork task listing those employees, due at month end. A plan reviewed every 2 months
+// is only listed in the period's last month (Feb, Apr, ...). Safe to run repeatedly - sendReminderTicketOnce allows one task per leader per month and
 // retries a failed send next run.
 const runIdpReviewReminders = async () => {
     const today = nowInWib();
@@ -8517,19 +8550,18 @@ const runIdpReviewReminders = async () => {
     if (today.getUTCDate() < lastDay - IDP_REVIEW_REMINDER_DAYS_BEFORE_MONTH_END) return;
 
     const periodMonth = `${year}-${pad2(month)}`;
-    const monthStart = `${periodMonth}-01`;
     const monthEnd = `${periodMonth}-${pad2(lastDay)}`;
 
-    const unreviewed = await query(
-        `SELECT p.id, p.employee_id, p.employee_name
-         FROM idp_plans p
-         WHERE p.status = 'Approved' AND p.period_year = ?
-           AND NOT EXISTS (
-               SELECT 1 FROM idp_reviews r
-               WHERE r.idp_id = p.id AND r.review_date BETWEEN ? AND ?
-           )`,
-        [year, monthStart, monthEnd]
-    );
+    const unreviewed = [];
+    for (const plan of await query(
+        `SELECT p.id, p.employee_id, p.employee_name, ${idpCadenceSql('p')} AS cadence
+         FROM idp_plans p WHERE p.status = 'Approved' AND p.period_year = ?`, [year]
+    )) {
+        const period = idpReviewPeriod(year, month, plan.cadence);
+        if (period.endMonth !== month) continue; // its period runs past this month - not due yet
+        if (await countIdpReviewsInPeriod(plan.id, period) > 0) continue;
+        unreviewed.push({ ...plan, periodLabel: idpReviewPeriodLabel(year, period), multiMonth: period.startMonth !== period.endMonth });
+    }
     if (unreviewed.length === 0) return;
 
     const byLeader = new Map();
@@ -8543,7 +8575,7 @@ const runIdpReviewReminders = async () => {
 
     const monthLabel = `${INDO_MONTHS[month - 1]} ${year}`;
     for (const [leaderId, { leader, plans }] of byLeader) {
-        const names = plans.map(p => `- ${p.employee_name} (${p.employee_id})`).join('\n');
+        const names = plans.map(p => `- ${p.employee_name} (${p.employee_id})${p.multiMonth ? ` - periode ${p.periodLabel}` : ''}`).join('\n');
         try {
             const sent = await sendReminderTicketOnce({
                 kind: 'idp_review',
@@ -8552,7 +8584,7 @@ const runIdpReviewReminders = async () => {
                 refIds: plans.map(p => p.id),
                 ticket: {
                     subject: `Pengingat review IDP ${monthLabel}`,
-                    comment: `Halo ${leader.full_name}, IDP anggota tim berikut belum direview untuk bulan ${monthLabel}:\n${names}\n\nMohon lakukan review 1-on-1 dan catat di LMS sebelum akhir bulan.\n\n${lmsAnchor('/idp', 'Buka IDP Tim')}`,
+                    comment: `Halo ${leader.full_name}, IDP anggota tim berikut belum direview untuk periode review yang berakhir ${monthLabel}:\n${names}\n\nMohon lakukan review 1-on-1 dan catat di LMS sebelum akhir ${monthLabel}.\n\n${lmsAnchor('/idp', 'Buka IDP Tim')}`,
                     dueDate: monthEnd,
                 }
             });
@@ -8810,7 +8842,8 @@ app.get('/api/idp/subordinates', async (req, res) => {
                 SELECT GROUP_CONCAT(DISTINCT DATE_FORMAT(r.review_date, '%Y-%m') ORDER BY r.review_date)
                 FROM idp_reviews r WHERE r.idp_id = p.id
             ) AS reviewed_year_months,
-            (SELECT e.join_date FROM employees e WHERE e.id_employee = p.employee_id LIMIT 1) AS employee_join_date
+            (SELECT e.join_date FROM employees e WHERE e.id_employee = p.employee_id LIMIT 1) AS employee_join_date,
+            ${idpCadenceSql('p')} AS review_cadence_months
             FROM idp_plans p WHERE p.employee_id IN (${placeholders}) ORDER BY p.period_year DESC, p.created_at DESC`,
             subordinateIds
         );
@@ -8849,6 +8882,48 @@ app.get('/api/team-members', async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// HR: review cadence per unit - every unit with active employees, with its cadence (1 when unset).
+app.get('/api/idp/review-cadences', async (req, res) => {
+    try {
+        if (!isHRRole(req.user?.role)) return res.status(403).json({ error: 'HR access required' });
+        const rows = await query(`
+            SELECT u.organization_name, u.employee_count, COALESCE(c.months, 1) AS months, c.updated_by, c.updated_at
+            FROM (
+                SELECT organization_name, COUNT(DISTINCT id_employee) AS employee_count FROM employees
+                WHERE deleted_at IS NULL AND (active_status IS NULL OR active_status != 'Resign')
+                  AND organization_name IS NOT NULL AND organization_name <> ''
+                GROUP BY organization_name
+            ) u
+            LEFT JOIN idp_review_cadences c ON c.organization_name = u.organization_name
+            ORDER BY u.organization_name ASC
+        `);
+        res.json(rows);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// HR sets a unit's cadence (1, 2 or 3 months). 1 is the default, so it just removes the unit's row.
+app.put('/api/idp/review-cadences', async (req, res) => {
+    try {
+        if (!isHRRole(req.user?.role)) return res.status(403).json({ error: 'HR access required' });
+        const organizationName = String(req.body?.organization_name || '').trim();
+        const months = Number(req.body?.months);
+        if (!organizationName) return res.status(400).json({ error: 'organization_name is required' });
+        if (!IDP_REVIEW_CADENCE_OPTIONS.includes(months)) return res.status(400).json({ error: `months must be one of ${IDP_REVIEW_CADENCE_OPTIONS.join(', ')}` });
+        const [unit] = await query('SELECT 1 AS ok FROM employees WHERE organization_name = ? AND deleted_at IS NULL LIMIT 1', [organizationName]);
+        if (!unit) return res.status(404).json({ error: 'Unit not found' });
+        if (months === 1) {
+            await query('DELETE FROM idp_review_cadences WHERE organization_name = ?', [organizationName]);
+        } else {
+            await query(
+                `INSERT INTO idp_review_cadences (organization_name, months, updated_by) VALUES (?, ?, ?)
+                 ON DUPLICATE KEY UPDATE months = VALUES(months), updated_by = VALUES(updated_by)`,
+                [organizationName, months, req.user?.name || req.user?.email || null]
+            );
+        }
+        res.json({ success: true, organization_name: organizationName, months });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // 4. HR/admin: every IDP. Excludes interns (see the isInternEmployeeId guard on POST /api/idp) so a
 // stray plan from before that guard existed doesn't linger in HR's view either.
 app.get('/api/idp/all', async (req, res) => {
@@ -8863,6 +8938,7 @@ app.get('/api/idp/all', async (req, res) => {
             -- The monthly review strip starts no earlier than the employee's join month, so a
             -- mid-year joiner isn't shown as missing reviews for months before they started.
             (SELECT e.join_date FROM employees e WHERE e.id_employee = p.employee_id LIMIT 1) AS employee_join_date,
+            ${idpCadenceSql('p')} AS review_cadence_months,
             ${IDP_ARCHIVE_COLUMNS}
             FROM idp_plans p
             WHERE NOT EXISTS (

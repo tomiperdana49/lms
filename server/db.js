@@ -689,6 +689,23 @@ export const initDB = async () => {
             console.error("Error creating idp_reviews table:", e);
         }
 
+        // How often (in months: 1, 2 or 3) leaders must review the IDPs of a unit (employees'
+        // organization_name), set by HR. A unit with no row here is reviewed every month. Periods
+        // follow the calendar: every 2 months = Jan-Feb, Mar-Apr, ...; every 3 months = quarters.
+        try {
+            await connection.query(`
+                CREATE TABLE IF NOT EXISTS idp_review_cadences (
+                    organization_name VARCHAR(255) NOT NULL PRIMARY KEY,
+                    months TINYINT NOT NULL,
+                    updated_by VARCHAR(255),
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+            `);
+            console.log("Verified idp_review_cadences table exists.");
+        } catch (e) {
+            console.error("Error creating idp_review_cadences table:", e);
+        }
+
         // MIGRATION: When a meeting was closed / an external training request was Processed - the
         // start of the leader's 30-day window to fill in its Post Training Evaluation (see
         // runPteReminders in server.js). Rows already closed/Processed when the column is first added
