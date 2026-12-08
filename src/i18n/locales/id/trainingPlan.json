@@ -96,7 +96,7 @@
     "criteriaAny": "Semua (klik untuk membatasi)",
     "joinedInPeriod": "Hanya karyawan baru",
     "joinedInPeriodHint": "yang bergabung dalam periode plan ini",
-    "ruleHint": "Kriteria yang diisi saling mempersempit (DAN); beberapa nilai dalam satu kriteria berarti ATAU. Tanpa kriteria = semua karyawan aktif.",
+    "ruleHint": "Kriteria yang diisi saling mempersempit (DAN); beberapa nilai dalam satu kriteria berarti ATAU. Tanpa kriteria = semua karyawan aktif. Karyawan Internship tidak ikut, kecuali status Internship dipilih atau ditambahkan manual.",
     "includeIds": "Tambahkan karyawan tertentu",
     "excludeIds": "Kecualikan karyawan",
     "searchEmployee": "Cari nama atau NIK (min. 2 huruf)",

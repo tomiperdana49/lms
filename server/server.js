@@ -6496,6 +6496,7 @@ const mapTrainingPlanRow = (row) => {
 // The active employees a plan's audience resolves to, each with what the report needs.
 // `branches` = the plan's branches (empty = all); they narrow rule-based targets only - employees
 // HR adds by hand are kept whatever their branch.
+const TRAINING_PLAN_INTERN_STATUS = 'Internship';
 const resolveTrainingPlanAudience = async (audience, periodStart, periodEnd, branches = []) => {
     const cols = `e.id_employee, e.full_name, e.email, e.branch_name, e.organization_name, e.job_position, e.job_level, e.status_join, e.join_date`;
     const byId = new Map();
@@ -6510,6 +6511,12 @@ const resolveTrainingPlanAudience = async (audience, periodStart, periodEnd, bra
         if (branches.length > 0) {
             where.push('e.branch_name IN (?)');
             params.push(branches);
+        }
+        // Interns are never targeted by a rule unless HR picks the Internship status explicitly
+        // (or adds them by hand).
+        if (!audience.status_joins.includes(TRAINING_PLAN_INTERN_STATUS)) {
+            where.push("(e.status_join IS NULL OR e.status_join <> ?)");
+            params.push(TRAINING_PLAN_INTERN_STATUS);
         }
         if (audience.joined_in_period) {
             where.push('LEFT(e.join_date, 10) BETWEEN ? AND ?');

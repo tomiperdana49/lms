@@ -96,7 +96,7 @@
     "criteriaAny": "Any (click to narrow)",
     "joinedInPeriod": "New hires only",
     "joinedInPeriodHint": "who joined within this plan's period",
-    "ruleHint": "Filled criteria narrow each other (AND); several values in one criterion mean OR. No criteria = every active employee.",
+    "ruleHint": "Filled criteria narrow each other (AND); several values in one criterion mean OR. No criteria = every active employee. Interns are left out unless the Internship status is picked or they are added by hand.",
     "includeIds": "Add specific employees",
     "excludeIds": "Exclude employees",
     "searchEmployee": "Search name or ID (min. 2 characters)",
