@@ -42,6 +42,7 @@ const getStatusColor = (status: string) => {
         case 'APPROVED': return 'bg-emerald-50 text-emerald-700 border-emerald-100';
         case 'REJECTED': return 'bg-rose-50 text-rose-700 border-rose-100';
         case 'PENDING_HR': return 'bg-indigo-50 text-indigo-700 border-indigo-100';
+        case 'CANCELLED': return 'bg-slate-100 text-slate-500 border-slate-200';
         default: return 'bg-amber-50 text-amber-700 border-amber-100';
     }
 };
@@ -63,7 +64,8 @@ const StatusBadge = ({ status }: { status: string }) => {
         'APPROVED': t('statusBadge.approved'),
         'REJECTED': t('statusBadge.rejected'),
         'PENDING_HR': t('statusBadge.reviewHr'),
-        'PENDING_SUPERVISOR': t('statusBadge.reviewSupervisor')
+        'PENDING_SUPERVISOR': t('statusBadge.reviewSupervisor'),
+        'CANCELLED': t('statusBadge.cancelled')
     };
     return (
         <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${getStatusColor(status)}`}>
@@ -123,7 +125,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                     // happened, not when the record was created — those diverge for bulk-imported historical
                     // data, which all gets the same created_at ("today") regardless of the real training date.
                     date: req.start_date || req.created_at || new Date().toISOString(),
-                    status: req.status === 'Processed' ? 'APPROVED' : (req.status === 'Approved' ? 'PENDING_HR' : (req.status === 'Pending' ? 'PENDING_SUPERVISOR' : 'REJECTED')),
+                    status: req.status === 'Processed' ? 'APPROVED' : (req.status === 'Approved' ? 'PENDING_HR' : (req.status === 'Pending' ? 'PENDING_SUPERVISOR' : (req.status === 'Cancelled' ? 'CANCELLED' : 'REJECTED'))),
                     justification: t('requestModal.dateRange', {
                         start: req.start_date ? new Date(req.start_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '',
                         end: req.end_date ? new Date(req.end_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''
@@ -172,7 +174,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                     // happened, not when the record was created — those diverge for bulk-imported historical
                     // data, which all gets the same created_at ("today") regardless of the real training date.
                     date: req.start_date || req.created_at || new Date().toISOString(),
-                    status: req.status === 'Processed' ? 'APPROVED' : (req.status === 'Approved' ? 'PENDING_HR' : (req.status === 'Pending' ? 'PENDING_SUPERVISOR' : 'REJECTED')),
+                    status: req.status === 'Processed' ? 'APPROVED' : (req.status === 'Approved' ? 'PENDING_HR' : (req.status === 'Pending' ? 'PENDING_SUPERVISOR' : (req.status === 'Cancelled' ? 'CANCELLED' : 'REJECTED'))),
                     justification: t('requestModal.dateRange', {
                         start: req.start_date ? new Date(req.start_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '',
                         end: req.end_date ? new Date(req.end_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''
@@ -1181,6 +1183,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                             <option value="PENDING_SUPERVISOR">{t('statusBadge.reviewSupervisor').toUpperCase()}</option>
                             <option value="APPROVED">{t('statusBadge.approved').toUpperCase()}</option>
                             <option value="REJECTED">{t('statusBadge.rejected').toUpperCase()}</option>
+                            <option value="CANCELLED">{t('statusBadge.cancelled').toUpperCase()}</option>
                         </select>
                         <ChevronDown size={14} className="shrink-0 text-slate-400 pointer-events-none" />
                     </div>

@@ -367,6 +367,8 @@ const ACTIVITY_RULES = [
     ['POST', /^\/api\/external-training\/hr-process$/, 'external_training', 'process', { lookup: ['external_training_requests', 'title'], id: (b) => b.id }],
     ['POST', /^\/api\/external-training\/hr-update-details$/, 'external_training', 'update', { lookup: ['external_training_requests', 'title'], id: (b) => b.id }],
     ['POST', /^\/api\/external-training\/renew-certificate$/, 'external_training', 'renew_certificate', { lookup: ['external_training_requests', 'title'], id: (b) => b.id }],
+    ['PUT', /^\/api\/external-training\/([^/]+)\/request$/, 'external_training', 'update', { lookup: ['external_training_requests', 'title'] }],
+    ['POST', /^\/api\/external-training\/([^/]+)\/cancel$/, 'external_training', 'cancel', { lookup: ['external_training_requests', 'title'] }],
     ['PUT', /^\/api\/external-training\/([^/]+)$/, 'external_training', 'update', { lookup: ['external_training_requests', 'title'] }],
     ['DELETE', /^\/api\/external-training\/([^/]+)$/, 'external_training', 'delete', { lookup: ['external_training_requests', 'title'] }],
 
@@ -4887,7 +4889,7 @@ const NUSAWORK_TASK_DONE_CHECKS = {
             const r = requests.get(referenceId(t.reference, 'external_training_request'));
             if (!r) continue;
             if (r.deleted_at) done.set(t.id, DELETED_TRAINING_REASON);
-            else if (r.status !== 'Pending') done.set(t.id, `Pengajuan training eksternal sudah ${r.status === 'Rejected' ? 'ditolak' : 'disetujui'} di LMS.`);
+            else if (r.status !== 'Pending') done.set(t.id, `Pengajuan training eksternal sudah ${r.status === 'Rejected' ? 'ditolak' : r.status === 'Cancelled' ? 'dibatalkan oleh karyawan' : 'disetujui'} di LMS.`);
         }
         return done;
     },
@@ -8490,8 +8492,13 @@ const approveExternalTrainingRequest = async ({ id, approvedBy, approvalNote }) 
 app.post('/api/external-training/approve', async (req, res) => {
     try {
         const { id, status, approved_by, rejection_reason, approval_note } = req.body; // status should be 'Approved' or 'Rejected'
+        // Only a request still waiting for its leader can be decided - not one the employee cancelled
+        // (or one already decided) while the leader's page was open.
+        const [current] = await query('SELECT status FROM external_training_requests WHERE id = ? AND deleted_at IS NULL', [id]);
+        if (!current) return res.status(404).json({ error: 'Request not found' });
+        if (current.status !== 'Pending') return res.status(409).json({ error: `This request is already ${String(current.status).toLowerCase()}.`, status: current.status });
         if (status === 'Rejected') {
-            await query('UPDATE external_training_requests SET status = ?, approved_by = ?, rejection_reason = ? WHERE id = ?', [status, approved_by, rejection_reason || null, id]);
+            await query("UPDATE external_training_requests SET status = ?, approved_by = ?, rejection_reason = ? WHERE id = ? AND status = 'Pending'", [status, approved_by, rejection_reason || null, id]);
             res.json({ success: true });
             closeNusaworkTasksAfter('external_training_request');
             return;
@@ -8563,6 +8570,60 @@ app.get('/api/external-training/deleted', async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Employee edits or cancels their own request - only while it still waits for their leader
+// (status Pending). Once the leader approved it, changes go through HR. The status check sits in
+// the UPDATE itself, so a leader deciding at the same moment can't be overwritten.
+const ownPendingRequest = async (req, res) => {
+    const id = Number(req.params.id);
+    const [row] = await query('SELECT id, employee_id, status, attachment_link FROM external_training_requests WHERE id = ? AND deleted_at IS NULL', [id]);
+    if (!row) { res.status(404).json({ error: 'Request not found' }); return null; }
+    if (!req.user?.employee_id || String(row.employee_id) !== String(req.user.employee_id)) {
+        res.status(403).json({ error: 'Only the employee who submitted this request can change it' });
+        return null;
+    }
+    if (row.status !== 'Pending') {
+        res.status(409).json({ error: 'Only requests still waiting for the leader can be changed. Contact HR.', status: row.status });
+        return null;
+    }
+    return row;
+};
+
+app.put('/api/external-training/:id/request', async (req, res) => {
+    try {
+        const row = await ownPendingRequest(req, res);
+        if (!row) return;
+        const { category, title, start_date, end_date, registration_fee, attachment_link, vendor, location, payment_method, cc_employee_ids } = req.body;
+        if (!String(title || '').trim() || !start_date || !end_date) return res.status(400).json({ error: 'title, start_date and end_date are required' });
+        const toMysqlDatetime = (v) => v ? String(v).replace('T', ' ') : null;
+        let sql = `UPDATE external_training_requests SET category = ?, title = ?, start_date = ?, end_date = ?, registration_fee = ?,
+            vendor = ?, location = ?, payment_method = ?, cc_employee_ids = ?`;
+        const params = [category, String(title).trim(), toMysqlDatetime(start_date), toMysqlDatetime(end_date), Number(registration_fee) || 0,
+            vendor || '', location || '', payment_method || null,
+            Array.isArray(cc_employee_ids) && cc_employee_ids.length > 0 ? JSON.stringify(cc_employee_ids) : null];
+        // attachment_link: undefined keeps the current attachment, '' removes it, a link replaces it.
+        if (attachment_link !== undefined) { sql += ', attachment_link = ?'; params.push(attachment_link || ''); }
+        sql += " WHERE id = ? AND status = 'Pending' AND deleted_at IS NULL";
+        params.push(row.id);
+        const result = await query(sql, params);
+        if (!result.affectedRows) return res.status(409).json({ error: 'The request was just decided by the leader.' });
+        if (attachment_link !== undefined) cleanupReplacedAttachment(row.attachment_link, attachment_link);
+        const [updated] = await query('SELECT * FROM external_training_requests WHERE id = ?', [row.id]);
+        res.json(parseExternalTrainingRow(updated));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/external-training/:id/cancel', async (req, res) => {
+    try {
+        const row = await ownPendingRequest(req, res);
+        if (!row) return;
+        const result = await query("UPDATE external_training_requests SET status = 'Cancelled' WHERE id = ? AND status = 'Pending' AND deleted_at IS NULL", [row.id]);
+        if (!result.affectedRows) return res.status(409).json({ error: 'The request was just decided by the leader.' });
+        res.json({ success: true });
+        // The leader's approval task is no longer needed.
+        closeNusaworkTasksAfter('external_training_request');
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // 6. HR processes payment
 // HR can replace (a new upload URL) or remove (null) the employee's attachment while verifying an
 // External Training request; undefined leaves it untouched. Returns the link it replaces so the caller
@@ -8575,6 +8636,7 @@ const cleanupReplacedAttachment = (prevLink, newLink) => {
 
 app.post('/api/external-training/hr-process', async (req, res) => {
     try {
+        if (!requireHR(req, res)) return;
         const { attachment_link, id, travel_flight_cost, accommodation_cost, miscellaneous_cost, payment_method, registration_fee, certificate_link, certificate_expiry_date, category, title, vendor, location, start_date, end_date, certification_result, incentive_reward, incentive_payment_type, hr_name, training_gr_type, participation_type, learning_hours, pte_form_id } = req.body;
         // datetime-local inputs send "YYYY-MM-DDTHH:MM"; MySQL DATETIME literals need a space instead of "T"
         const toMysqlDatetime = (v) => v ? v.replace('T', ' ') : null;
@@ -8680,6 +8742,7 @@ app.post('/api/external-training/hr-process', async (req, res) => {
 // running the full approval flow — status and cost/incentive fields are left untouched.
 app.post('/api/external-training/hr-update-details', async (req, res) => {
     try {
+        if (!requireHR(req, res)) return;
         const { id, category, title, vendor, location, start_date, end_date, training_gr_type, participation_type, learning_hours, pte_form_id, attachment_link } = req.body;
         if (!id) return res.status(400).json({ error: 'id is required' });
         const toMysqlDatetime = (v) => v ? v.replace('T', ' ') : null;
@@ -10530,6 +10593,7 @@ app.put('/api/training/:id', async (req, res) => {
 
 app.put('/api/external-training/:id', async (req, res) => {
     try {
+        if (!requireHR(req, res)) return;
         const { id } = req.params;
         const { costTraining, costTransport, costAccommodation, costOthers, additionalCost, settlementNote, certificateLink, pte_form_id, payment_method, category, title, vendor, location, start_date, end_date, training_gr_type, participation_type, learning_hours, certificate_expiry_date, certification_result, attachment_link } = req.body;
         const toMysqlDatetime = (v) => v ? v.replace('T', ' ') : null;
@@ -10610,6 +10674,7 @@ const deleteLocalUpload = (fileUrl) => {
 
 app.delete('/api/external-training/:id', async (req, res) => {
     try {
+        if (!requireHR(req, res)) return;
         const { id } = req.params;
         const rows = await query('SELECT certificate_link, renewal_certificate_link, employee_id, nusawork_id_group FROM external_training_requests WHERE id = ?', [id]);
         if (rows[0]) {

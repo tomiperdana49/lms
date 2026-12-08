@@ -20,7 +20,9 @@ import {
  X,
  Check,
  MessageSquare,
- ClipboardCheck
+ ClipboardCheck,
+ Pencil,
+ Ban
 } from 'lucide-react';
 import PopupNotification from './PopupNotification';
 
@@ -127,6 +129,12 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  const [attachmentUrl, setAttachmentUrl] = useState('');
  const useAttachmentLink = category === 'Modul' && attachmentMode === 'link';
  const [paymentMethod, setPaymentMethod] = useState<'Reimbursement' | 'Direct Payment'>('Direct Payment');
+ // Editing one of my own requests that still waits for the leader (null = a new request). The form
+ // keeps its current attachment unless a new file/link is given (existingAttachment).
+ const [editingId, setEditingId] = useState<number | null>(null);
+ const [existingAttachment, setExistingAttachment] = useState('');
+ const [cancelConfirmId, setCancelConfirmId] = useState<number | null>(null);
+ const formRef = useRef<HTMLDivElement>(null);
  // Fee and payment method only apply when the request costs something.
  const [hasFee, setHasFee] = useState(false);
 
@@ -178,6 +186,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  setIsLoading(true);
  try {
  let attachmentLink = useAttachmentLink ? attachmentUrl.trim() : '';
+ let attachmentChanged = useAttachmentLink ? attachmentLink !== existingAttachment : false;
  if (!useAttachmentLink && attachmentFile) {
  const formData = new FormData();
  formData.append('file', attachmentFile);
@@ -188,10 +197,11 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  if (uploadRes.ok) {
  const uploadData = await uploadRes.json();
  attachmentLink = uploadData.fileUrl;
+ attachmentChanged = true;
  }
  }
- const res = await fetch(`${API_BASE_URL}/api/external-training/request`, {
- method: 'POST',
+ const res = await fetch(editingId ? `${API_BASE_URL}/api/external-training/${editingId}/request` : `${API_BASE_URL}/api/external-training/request`, {
+ method: editingId ? 'PUT' : 'POST',
  headers: { 'Content-Type': 'application/json' },
  body: JSON.stringify({
  employee_id: currentUser.employee_id,
@@ -205,21 +215,71 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  vendor,
  location,
  payment_method: hasFee ? paymentMethod : null,
- cc_employee_ids: selectedCcIds
+ cc_employee_ids: selectedCcIds,
+ // Editing: leave attachment_link out to keep the current one.
+ ...(editingId && !attachmentChanged ? { attachment_link: undefined } : {})
  })
  });
  if (res.ok) {
- showNotif('success', t('notifications.submitSuccess'));
- setTitle(''); setVendor(''); setLocation(''); setRegFee(''); setAttachmentFile(null); setAttachmentUrl(''); setAttachmentMode('file'); setStartDate(''); setEndDate(''); setPaymentMethod('Direct Payment'); setHasFee(false); setSelectedCcIds([]);
+ showNotif('success', editingId ? t('notifications.editSuccess') : t('notifications.submitSuccess'));
+ resetRequestForm();
  fetchMyRequests();
+ } else if (res.status === 409) {
+ resetRequestForm();
+ fetchMyRequests();
+ throw new Error(t('notifications.alreadyDecided'));
  } else {
- throw new Error(t('notifications.submitFailed'));
+ throw new Error(editingId ? t('notifications.editFailed') : t('notifications.submitFailed'));
  }
  } catch (err: any) {
  showNotif('error', err.message);
  } finally {
  setIsLoading(false);
  }
+ };
+
+ const resetRequestForm = () => {
+ setTitle(''); setVendor(''); setLocation(''); setRegFee(''); setAttachmentFile(null); setAttachmentUrl(''); setAttachmentMode('file'); setStartDate(''); setEndDate(''); setPaymentMethod('Direct Payment'); setHasFee(false); setSelectedCcIds([]);
+ setCategory('Training'); setEditingId(null); setExistingAttachment('');
+ };
+
+ // yyyy-mm-dd in local time, for <input type="date"> (the API sends DATETIME values as ISO strings).
+ const toDateInput = (value?: string) => {
+ if (!value) return '';
+ const d = new Date(value);
+ if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+ return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+ };
+
+ const startEditRequest = (req: ExternalTrainingRequest) => {
+ const fee = Number(req.registration_fee || 0);
+ const attachment = req.attachment_link || '';
+ const isLink = req.category === 'Modul' && !!attachment && !attachment.startsWith('/');
+ setEditingId(req.id);
+ setCategory(req.category || 'Training');
+ setTitle(req.title || ''); setVendor(req.vendor || ''); setLocation(req.location || '');
+ setStartDate(toDateInput(req.start_date)); setEndDate(toDateInput(req.end_date));
+ setHasFee(fee > 0); setRegFee(fee > 0 ? new Intl.NumberFormat('id-ID').format(fee) : '');
+ setPaymentMethod(req.payment_method === 'Reimbursement' ? 'Reimbursement' : 'Direct Payment');
+ setAttachmentFile(null); setExistingAttachment(attachment);
+ setAttachmentMode(isLink ? 'link' : 'file'); setAttachmentUrl(isLink ? attachment : '');
+ setSelectedCcIds(req.cc_employee_ids || []);
+ setCancelConfirmId(null);
+ formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+ };
+
+ const handleCancelRequest = async (id: number) => {
+ try {
+ const res = await fetch(`${API_BASE_URL}/api/external-training/${id}/cancel`, { method: 'POST' });
+ if (res.ok) showNotif('success', t('notifications.cancelSuccess'));
+ else if (res.status === 409) showNotif('error', t('notifications.alreadyDecided'));
+ else showNotif('error', t('notifications.cancelFailed'));
+ } catch {
+ showNotif('error', t('notifications.cancelFailed'));
+ }
+ setCancelConfirmId(null);
+ if (editingId === id) resetRequestForm();
+ fetchMyRequests();
  };
 
  const handleApproveReject = async (id: number, status: 'Approved' | 'Rejected', reason?: string, note?: string) => {
@@ -285,6 +345,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  if (status === 'Approved') return t('status.pendingHr');
  if (status === 'Processed') return t('status.approved');
  if (status === 'Rejected') return t('status.rejected');
+ if (status === 'Cancelled') return t('status.cancelled');
  return status;
  };
 
@@ -495,8 +556,13 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  {activeTab === 'my_requests' && (
  <div className="space-y-6">
  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
- <div className="lg:col-span-1 bg-white rounded-xl shadow-sm border border-gray-100 p-6">
- <h2 className="text-lg font-semibold text-gray-800 mb-4">{t('form.newRequest')}</h2>
+ <div ref={formRef} className={`lg:col-span-1 bg-white rounded-xl shadow-sm border p-6 scroll-mt-24 ${editingId ? 'border-blue-300 ring-2 ring-blue-100' : 'border-gray-100'}`}>
+ <div className="flex items-center justify-between gap-2 mb-4">
+ <h2 className="text-lg font-semibold text-gray-800">{editingId ? t('form.editRequest') : t('form.newRequest')}</h2>
+ {editingId && (
+ <button type="button" onClick={resetRequestForm} className="text-sm font-medium text-gray-500 hover:text-gray-700">{t('form.cancelEdit')}</button>
+ )}
+ </div>
  <form onSubmit={handleRequestSubmit} className="space-y-4">
  <div>
  <label className="block text-sm font-medium text-gray-700 mb-1">{t('form.category')}</label>
@@ -599,12 +665,20 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  placeholder={t('form.attachmentPlaceholder')}
  />
  ) : (
+ <>
  <input
  type="file"
  accept="image/*,.pdf"
  onChange={e => setAttachmentFile(e.target.files ? e.target.files[0] : null)}
  className="w-full px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm"
  />
+ {editingId && existingAttachment && !attachmentFile && (
+ <p className="text-xs text-gray-500 mt-1">
+ {t('form.currentAttachment')}{' '}
+ <a href={getFullImageUrl(existingAttachment)} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">{t('request.viewLink')}</a>
+ </p>
+ )}
+ </>
  )}
  </div>
  <div>
@@ -668,7 +742,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  </div>
  </div>
  <button disabled={isLoading} type="submit" className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors">
- {isLoading ? t('form.submitting') : t('form.submitRequest')}
+ {isLoading ? t('form.submitting') : editingId ? t('form.saveChanges') : t('form.submitRequest')}
  </button>
  </form>
  </div>
@@ -691,10 +765,14 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  req.status === 'Processed' ? 'bg-green-100 text-green-800' :
  req.status === 'Approved' ? 'bg-indigo-100 text-indigo-800' :
  req.status === 'Rejected' ? 'bg-red-100 text-red-800' :
+ req.status === 'Cancelled' ? 'bg-gray-100 text-gray-600' :
  'bg-amber-100 text-amber-800'
  }`}>
  {getStatusLabel(req.status, req.leader_name)}
  </span>
+ {editingId === req.id && (
+ <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">{t('request.editing')}</span>
+ )}
  </div>
  <h3 className="font-semibold text-gray-800 text-lg">{req.title}</h3>
  <div className="flex items-center gap-4 text-sm text-gray-500 mt-2">
@@ -720,6 +798,29 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  </button>
 
  {expandedRequestIds.has(req.id) && renderRequestDetail(req)}
+
+ {/* Editable/cancellable only while it waits for the leader; after that it goes through HR. */}
+ {req.status === 'Pending' && (
+ cancelConfirmId === req.id ? (
+ <div className="flex flex-wrap items-center gap-2 p-3 bg-rose-50 border border-rose-100 rounded-lg text-sm">
+ <span className="text-rose-700 font-medium flex-1 min-w-[12rem]">{t('request.cancelConfirm')}</span>
+ <button type="button" onClick={() => setCancelConfirmId(null)} className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-600 font-medium hover:bg-gray-50">{t('request.cancelKeep')}</button>
+ <button type="button" onClick={() => handleCancelRequest(req.id)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-medium hover:bg-rose-700">{t('request.cancelYes')}</button>
+ </div>
+ ) : (
+ <div className="flex flex-wrap gap-2">
+ <button type="button" onClick={() => startEditRequest(req)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 text-blue-700 text-sm font-medium hover:bg-blue-50">
+ <Pencil className="w-4 h-4" /> {t('request.edit')}
+ </button>
+ <button type="button" onClick={() => setCancelConfirmId(req.id)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-sm font-medium hover:bg-rose-50">
+ <Ban className="w-4 h-4" /> {t('request.cancelRequest')}
+ </button>
+ </div>
+ )
+ )}
+ {req.status === 'Approved' && (
+ <p className="text-xs text-gray-500">{t('request.changeViaHr')}</p>
+ )}
 
  {req.status === 'Rejected' && req.rejection_reason && (
  <div className="p-3 bg-red-50 border border-red-100 rounded-lg text-sm text-red-700 w-full">
@@ -803,6 +904,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  req.status === 'Pending' ? 'bg-amber-50 text-amber-700 border-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.2)]' :
  req.status === 'Approved' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
  req.status === 'Rejected' ? 'bg-rose-50 text-rose-700 border-rose-200' :
+ req.status === 'Cancelled' ? 'bg-slate-100 text-slate-500 border-slate-200' :
  'bg-emerald-50 text-emerald-700 border-emerald-200'
  }`}>
  {getStatusLabel(req.status)}
@@ -882,7 +984,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  ) : (
  <div className="text-center p-4 bg-slate-50 rounded-2xl border border-slate-100 w-full md:w-32">
  <p className="text-xs text-slate-500 font-medium mb-1">{t('team.statusLabel')}</p>
- <p className={`font-bold ${req.status === 'Rejected' ? 'text-rose-600' : req.status === 'Approved' ? 'text-indigo-600' : 'text-emerald-600'}`}>{getStatusLabel(req.status)}</p>
+ <p className={`font-bold ${req.status === 'Rejected' ? 'text-rose-600' : req.status === 'Cancelled' ? 'text-slate-500' : req.status === 'Approved' ? 'text-indigo-600' : 'text-emerald-600'}`}>{getStatusLabel(req.status)}</p>
  </div>
  )}
  </div>

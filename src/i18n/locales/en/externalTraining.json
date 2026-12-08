@@ -33,14 +33,19 @@
     "ccLabel": "CC (Optional)",
     "ccPlaceholder": "Search employee name...",
     "submitting": "Submitting...",
-    "submitRequest": "Submit Request"
+    "submitRequest": "Submit Request",
+    "editRequest": "Edit Request",
+    "cancelEdit": "Discard changes",
+    "saveChanges": "Save Changes",
+    "currentAttachment": "The current attachment is kept unless replaced:"
   },
   "status": {
     "pendingWithApprover": "Pending ({{name}})",
     "defaultSupervisor": "Supervisor",
     "pendingHr": "Pending (HR)",
     "approved": "Approved",
-    "rejected": "Rejected"
+    "rejected": "Rejected",
+    "cancelled": "Cancelled"
   },
   "categoryLabels": {
     "Training": "Training with Certificate of Participation",
@@ -88,7 +93,14 @@
     "detailProcessedByHr": "Approved by HR",
     "detailPteScore": "Post Training Evaluation Score",
     "viewLink": "View Link",
-    "approvalNoteLabel": "Approval Note:"
+    "approvalNoteLabel": "Approval Note:",
+    "edit": "Edit",
+    "cancelRequest": "Cancel Request",
+    "cancelConfirm": "Cancel this request? Your leader will no longer need to review it.",
+    "cancelKeep": "No",
+    "cancelYes": "Yes, cancel",
+    "editing": "Editing",
+    "changeViaHr": "Approved by your leader. Contact HR to change or cancel it."
   },
   "team": {
     "idLabel": "ID: {{id}}",
@@ -121,7 +133,12 @@
     "statusApproved": "approved",
     "statusRejected": "rejected",
     "updateFailed": "Failed to update request",
-    "updateError": "An error occurred while updating the request"
+    "updateError": "An error occurred while updating the request",
+    "editSuccess": "Request changes saved",
+    "editFailed": "Failed to save changes",
+    "cancelSuccess": "Request cancelled",
+    "cancelFailed": "Failed to cancel the request",
+    "alreadyDecided": "Your leader has already acted on this request, so it can no longer be changed. Contact HR if needed."
   },
   "teamFilter": {
     "all": "All",

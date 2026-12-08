@@ -33,14 +33,19 @@
     "ccLabel": "CC (Opsional)",
     "ccPlaceholder": "Cari nama karyawan...",
     "submitting": "Mengirim...",
-    "submitRequest": "Kirim Permintaan"
+    "submitRequest": "Kirim Permintaan",
+    "editRequest": "Ubah Permintaan",
+    "cancelEdit": "Batal ubah",
+    "saveChanges": "Simpan Perubahan",
+    "currentAttachment": "Lampiran saat ini tetap dipakai bila tidak diganti:"
   },
   "status": {
     "pendingWithApprover": "Menunggu ({{name}})",
     "defaultSupervisor": "Supervisor",
     "pendingHr": "Menunggu (HR)",
     "approved": "Disetujui",
-    "rejected": "Ditolak"
+    "rejected": "Ditolak",
+    "cancelled": "Dibatalkan"
   },
   "categoryLabels": {
     "Training": "Pelatihan dengan Sertifikat Kepesertaan",
@@ -88,7 +93,14 @@
     "detailProcessedByHr": "Disetujui oleh HR",
     "detailPteScore": "Nilai Post Training Evaluation",
     "viewLink": "Lihat Tautan",
-    "approvalNoteLabel": "Catatan Persetujuan:"
+    "approvalNoteLabel": "Catatan Persetujuan:",
+    "edit": "Ubah",
+    "cancelRequest": "Batalkan Pengajuan",
+    "cancelConfirm": "Batalkan pengajuan ini? Atasan tidak perlu memprosesnya lagi.",
+    "cancelKeep": "Tidak",
+    "cancelYes": "Ya, batalkan",
+    "editing": "Sedang diubah",
+    "changeViaHr": "Sudah disetujui atasan. Untuk mengubah atau membatalkan, hubungi HR."
   },
   "team": {
     "idLabel": "ID: {{id}}",
@@ -121,7 +133,12 @@
     "statusApproved": "disetujui",
     "statusRejected": "ditolak",
     "updateFailed": "Gagal memperbarui permintaan",
-    "updateError": "Terjadi kesalahan saat memperbarui permintaan"
+    "updateError": "Terjadi kesalahan saat memperbarui permintaan",
+    "editSuccess": "Perubahan pengajuan berhasil disimpan",
+    "editFailed": "Gagal menyimpan perubahan",
+    "cancelSuccess": "Pengajuan dibatalkan",
+    "cancelFailed": "Gagal membatalkan pengajuan",
+    "alreadyDecided": "Pengajuan sudah diproses atasan, jadi tidak bisa diubah lagi. Hubungi HR bila perlu."
   },
   "teamFilter": {
     "all": "Semua",

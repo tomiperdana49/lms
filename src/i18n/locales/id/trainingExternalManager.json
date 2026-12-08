@@ -8,7 +8,8 @@
     "approved": "Disetujui",
     "rejected": "Ditolak",
     "reviewHr": "Tinjauan (HR)",
-    "reviewSupervisor": "Tinjauan (Atasan)"
+    "reviewSupervisor": "Tinjauan (Atasan)",
+    "cancelled": "Dibatalkan Karyawan"
   },
   "header": {
     "title": "Pelatihan Eksternal",

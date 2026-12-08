@@ -8,7 +8,8 @@
     "approved": "Approved",
     "rejected": "Rejected",
     "reviewHr": "Review (HR)",
-    "reviewSupervisor": "Review (Spv)"
+    "reviewSupervisor": "Review (Spv)",
+    "cancelled": "Cancelled by Employee"
   },
   "header": {
     "title": "External Training",
