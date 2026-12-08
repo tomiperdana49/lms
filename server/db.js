@@ -706,6 +706,58 @@ export const initDB = async () => {
             console.error("Error creating idp_review_cadences table:", e);
         }
 
+        // Internal Training Plan (Learning Plan): what HR plans to run - program, trainers, category,
+        // target audience rule, period and planned sessions per month. Sessions (meetings) link to a
+        // plan via meetings.training_plan_id; realization and participant completion are computed
+        // from those sessions, never stored. See TRAINING PLAN in server.js.
+        try {
+            await connection.query(`
+                CREATE TABLE IF NOT EXISTS training_plans (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    title VARCHAR(255) NOT NULL,
+                    trainers_json TEXT,
+                    competency_type VARCHAR(100),
+                    branches_json TEXT,
+                    target_label VARCHAR(255),
+                    audience_json LONGTEXT,
+                    schedule_note VARCHAR(500),
+                    period_start DATE NOT NULL,
+                    period_end DATE NOT NULL,
+                    schedule_rules_json TEXT,
+                    monthly_targets_json TEXT,
+                    excluded_sessions_json TEXT,
+                    created_by VARCHAR(255),
+                    updated_by VARCHAR(255),
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    deleted_at DATETIME NULL
+                ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+            `);
+            console.log("Verified training_plans table exists.");
+        } catch (e) {
+            console.error("Error creating training_plans table:", e);
+        }
+        try {
+            await connection.query("ALTER TABLE meetings ADD COLUMN training_plan_id INT NULL");
+            await connection.query("ALTER TABLE meetings ADD INDEX idx_meetings_training_plan (training_plan_id)");
+            console.log("Added training_plan_id column to meetings.");
+        } catch (e) { /* Ignore if exists */ }
+        // Schedule pattern the planned sessions per month are computed from (see TRAINING PLAN).
+        try {
+            await connection.query("ALTER TABLE training_plans ADD COLUMN schedule_rules_json TEXT NULL AFTER period_end");
+            console.log("Added schedule_rules_json column to training_plans.");
+        } catch (e) { /* Ignore if exists */ }
+        // Sessions HR unlinked from a plan by hand - never auto-linked back when the plan is saved.
+        try {
+            await connection.query("ALTER TABLE training_plans ADD COLUMN excluded_sessions_json TEXT NULL");
+            console.log("Added excluded_sessions_json column to training_plans.");
+        } catch (e) { /* Ignore if exists */ }
+        // Branches a plan runs for (empty = every branch); limits its target audience.
+        try {
+            await connection.query("ALTER TABLE training_plans ADD COLUMN branches_json TEXT NULL AFTER competency_type");
+            console.log("Added branches_json column to training_plans.");
+        } catch (e) { /* Ignore if exists */ }
+
         // MIGRATION: When a meeting was closed / an external training request was Processed - the
         // start of the leader's 30-day window to fill in its Post Training Evaluation (see
         // runPteReminders in server.js). Rows already closed/Processed when the column is first added

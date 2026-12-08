@@ -168,6 +168,7 @@ export interface Meeting {
     type: 'Online' | 'Offline' | 'Hybrid';
     host: string;
     employee_id?: string; // Host Employee ID
+    training_plan_id?: number | null; // Internal Training Plan this session realizes
     description: string;
     agenda?: string; // Legacy/Backend name for description
     location?: string;

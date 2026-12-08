@@ -30,13 +30,17 @@ import {
     Download,
     Award,
     Copy,
-    XCircle
+    XCircle,
+    List as ListIcon,
+    BarChart3,
+    Target
 } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import type { Role, Meeting, CostReport, Employee, QuizResult, QuizAnswerReview, User } from '../types';
 import PopupNotification from './PopupNotification';
 import ConfirmationModal from './ConfirmationModal';
 import InternalCertificateTemplate from './InternalCertificateTemplate';
+import TrainingPlanManager, { type TrainingPlan, type TrainingPlanManagerHandle } from './TrainingPlanManager';
 
 const renderTextWithLinks = (text: string) => {
     if (!text) return null;
@@ -81,6 +85,8 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
     const userEmail = user.email;
     // Determine effective role: in non-management mode, everyone is treated as STAFF
     const effectiveRole = isManagementMode ? userRole : 'STAFF';
+    const isHRUser = isManagementMode && (effectiveRole === 'HR' || effectiveRole === 'HR_ADMIN');
+    const trainingPlanRef = useRef<TrainingPlanManagerHandle>(null);
 
     // --- State ---
     const [learningStats, setLearningStats] = useState({ totalJam: 0, totalBiaya: 0, jamTraining: 0 });
@@ -135,7 +141,8 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
         pre_test_data: null as any,
         post_test_data: null as any,
         material_link: '',
-        training_gr_type: '' as string
+        training_gr_type: '' as string,
+        training_plan_id: null as number | null
     });
 
     // Email Invites State
@@ -143,7 +150,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
     const [invitedEmployeeIds, setInvitedEmployeeIds] = useState<string[]>([]);
 
     // --- Filter State ---
-    const [viewMode, setViewMode] = useState<'list' | 'recap'>('list');
+    const [viewMode, setViewMode] = useState<'list' | 'recap' | 'plan'>('list');
     const [recapDetailHost, setRecapDetailHost] = useState<string | null>(null);
     const [allResults, setAllResults] = useState<any[]>([]);
     const [allFeedback, setAllFeedback] = useState<any[]>([]);
@@ -803,7 +810,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
 
     // List View State
     const [listType, setListType] = useState<'active' | 'history'>('active');
-    const toggleView = (view: 'list' | 'recap') => setViewMode(view);
+    const toggleView = (view: 'list' | 'recap' | 'plan') => setViewMode(view);
 
     // --- Filtered Data ---
     // Resolves invited guests' display names for the AUDIENCE avatar stack — by employee_id first
@@ -1071,7 +1078,8 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             pre_test_data: meeting.pre_test_data || { questions: [] },
             post_test_data: meeting.post_test_data || { questions: [] },
             material_link: meeting.material_link || '',
-            training_gr_type: meeting.training_gr_type || ''
+            training_gr_type: meeting.training_gr_type || '',
+            training_plan_id: meeting.training_plan_id ?? null
         });
 
         // Preserve is_closed status - do not allow reopening a closed meeting
@@ -1124,7 +1132,8 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             pre_test_data: meeting.pre_test_data || { questions: [] },
             post_test_data: meeting.post_test_data || { questions: [] },
             material_link: meeting.material_link || '',
-            training_gr_type: meeting.training_gr_type || ''
+            training_gr_type: meeting.training_gr_type || '',
+            training_plan_id: meeting.training_plan_id ?? null
         });
 
         // Participants are intentionally left empty for the duplicated session
@@ -1260,6 +1269,60 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
         return true;
     };
 
+    // Training Plans an HR session can be linked to (loaded when the create/edit form opens).
+    const [trainingPlans, setTrainingPlans] = useState<TrainingPlan[]>([]);
+    const [addingOutstanding, setAddingOutstanding] = useState(false);
+    useEffect(() => {
+        if (!isCreateOpen || !isHRUser) return;
+        fetch(`${API_BASE_URL}/api/training-plans`)
+            .then(res => (res.ok ? res.json() : []))
+            .then(setTrainingPlans)
+            .catch(() => setTrainingPlans([]));
+    }, [isCreateOpen, isHRUser]);
+
+    const selectTrainingPlan = (planId: number | null) => {
+        const plan = trainingPlans.find(p => p.id === planId);
+        setFormData(fd => ({
+            ...fd,
+            training_plan_id: planId,
+            title: fd.title || plan?.title || '',
+            competency_type: fd.competency_type || plan?.competency_type || '',
+            // Time from the plan's schedule pattern: the rule for the session's weekday, else the first.
+            ...(() => {
+                if (!plan || fd.startTime || fd.endTime) return {};
+                const weekday = fd.date ? new Date(`${fd.date}T00:00:00`).getDay() : -1;
+                const rule = plan.schedule_rules?.find(r => r.weekday === weekday && r.start_time) || plan.schedule_rules?.find(r => r.start_time);
+                return rule ? { startTime: rule.start_time, endTime: rule.end_time || '' } : {};
+            })(),
+        }));
+    };
+
+    // Adds the plan's target employees who haven't attended any of its sessions yet.
+    const addOutstandingParticipants = async () => {
+        if (!formData.training_plan_id) return;
+        setAddingOutstanding(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/training-plans/${formData.training_plan_id}`);
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+            const detail = await res.json();
+            const outstanding: string[] = (detail.participants || [])
+                .filter((p: { attended: unknown }) => !p.attended)
+                .map((p: { id_employee: string }) => p.id_employee);
+            const toAdd = outstanding.filter(id => !invitedEmployeeIds.includes(id));
+            if (toAdd.length > 0) setInvitedEmployeeIds(prev => [...prev, ...toAdd.filter(id => !prev.includes(id))]);
+            setNotification({
+                show: true, type: outstanding.length ? 'success' : 'info',
+                message: outstanding.length
+                    ? t('sessionLink.addedOutstanding', { ns: 'trainingPlan', count: toAdd.length })
+                    : t('sessionLink.noOutstanding', { ns: 'trainingPlan' })
+            });
+        } catch (err) {
+            setNotification({ show: true, type: 'error', message: err instanceof Error ? err.message : String(err) });
+        } finally {
+            setAddingOutstanding(false);
+        }
+    };
+
     const handleSave = async (e: FormEvent) => {
         e.preventDefault();
 
@@ -1327,7 +1390,8 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             pre_test_data: formData.pre_test_data,
             post_test_data: formData.post_test_data,
             material_link: formData.material_link,
-            training_gr_type: formData.training_gr_type
+            training_gr_type: formData.training_gr_type,
+            ...(isHRUser ? { training_plan_id: formData.training_plan_id } : {})
         };
 
         if (isEditing && editId) {
@@ -1615,7 +1679,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
     };
 
     const resetForm = () => {
-        setFormData({ title: '', date: '', startTime: '', endTime: '', host: '', host_id: '', type: 'Online', location: '', meetLink: '', description: '', competency_type: '', competency_name: '', pre_test_data: { questions: [] }, post_test_data: { questions: [] }, material_link: '', training_gr_type: '' });
+        setFormData({ title: '', date: '', startTime: '', endTime: '', host: '', host_id: '', type: 'Online', location: '', meetLink: '', description: '', competency_type: '', competency_name: '', pre_test_data: { questions: [] }, post_test_data: { questions: [] }, material_link: '', training_gr_type: '', training_plan_id: null });
         setInvitedEmails([]);
         setInvitedEmployeeIds([]);
         setHostSearch('');
@@ -2758,45 +2822,56 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                             </div>
                         )}
 
-                        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-                            <div className="flex bg-white/10 backdrop-blur-xl p-1.5 rounded-2xl border border-white/10 self-start">
-                                <button
-                                    onClick={() => setListType('active')}
-                                    className={`px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${listType === 'active' ? 'bg-white text-indigo-600 shadow-xl' : 'text-blue-100 hover:text-white'}`}
-                                >
-                                    {t('hero.active')}
-                                </button>
-                                <button
-                                    onClick={() => setListType('history')}
-                                    className={`px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${listType === 'history' ? 'bg-white text-indigo-600 shadow-xl' : 'text-blue-100 hover:text-white'}`}
-                                >
-                                    {t('hero.history')}
-                                </button>
-                            </div>
+                        {/* Same-height controls that never wrap their labels; the row wraps instead. */}
+                        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto md:justify-end">
+                            {/* Aktif / Riwayat only filters the session list */}
+                            {viewMode === 'list' && (
+                                <div className="flex items-center h-12 p-1 bg-white/10 backdrop-blur-xl rounded-2xl border border-white/10">
+                                    {(['active', 'history'] as const).map(type => (
+                                        <button
+                                            key={type}
+                                            onClick={() => setListType(type)}
+                                            className={`h-10 px-4 inline-flex items-center whitespace-nowrap text-xs font-black uppercase tracking-wider rounded-xl transition-all ${listType === type ? 'bg-white text-indigo-600 shadow-xl' : 'text-blue-100 hover:text-white'}`}
+                                        >
+                                            {type === 'active' ? t('hero.active') : t('hero.history')}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
 
                             {isManagementMode && (
-                                <div className="flex bg-white/10 backdrop-blur-xl p-1.5 rounded-2xl border border-white/10 self-start">
-                                    <button
-                                        onClick={() => toggleView('list')}
-                                        className={`px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${viewMode === 'list' ? 'bg-white text-indigo-600 shadow-xl' : 'text-blue-100 hover:text-white'}`}
-                                    >
-                                        {t('hero.list')}
-                                    </button>
-                                    <button
-                                        onClick={() => toggleView('recap')}
-                                        className={`px-4 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${viewMode === 'recap' ? 'bg-white text-indigo-600 shadow-xl' : 'text-blue-100 hover:text-white'}`}
-                                    >
-                                        {t('hero.recap')}
-                                    </button>
+                                <div className="flex items-center h-12 p-1 bg-white/10 backdrop-blur-xl rounded-2xl border border-white/10">
+                                    {[
+                                        { view: 'list' as const, label: t('hero.list'), Icon: ListIcon },
+                                        { view: 'recap' as const, label: t('hero.recap'), Icon: BarChart3 },
+                                        ...(isHRUser ? [{ view: 'plan' as const, label: t('hero.plan'), Icon: Target }] : []),
+                                    ].map(({ view, label, Icon }) => (
+                                        <button
+                                            key={view}
+                                            onClick={() => toggleView(view)}
+                                            className={`h-10 px-4 inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-black uppercase tracking-wider rounded-xl transition-all ${viewMode === view ? 'bg-white text-indigo-600 shadow-xl' : 'text-blue-100 hover:text-white'}`}
+                                        >
+                                            <Icon size={14} /> {label}
+                                        </button>
+                                    ))}
                                 </div>
                             )}
 
                             {viewMode === 'list' && (effectiveRole === 'HR' || effectiveRole === 'HR_ADMIN') && isManagementMode && (
                                 <button
                                     onClick={() => { setIsEditing(false); resetForm(); setIsCreateOpen(true); }}
-                                    className="px-6 py-3 bg-white text-indigo-600 rounded-2xl font-black uppercase tracking-wider text-sm hover:shadow-xl hover:shadow-white/20 transition-all hover:scale-105 active:scale-95 border border-white/20 flex items-center gap-2 self-start"
+                                    className="h-12 px-5 bg-white text-indigo-600 rounded-2xl font-black uppercase tracking-wider text-xs whitespace-nowrap hover:shadow-xl hover:shadow-white/20 transition-all hover:scale-105 active:scale-95 border border-white/20 inline-flex items-center gap-2"
                                 >
-                                    <Plus size={18} /> {t('hero.createSession')}
+                                    <Plus size={16} /> {t('hero.createSession')}
+                                </button>
+                            )}
+
+                            {viewMode === 'plan' && isHRUser && (
+                                <button
+                                    onClick={() => trainingPlanRef.current?.openCreate()}
+                                    className="h-12 px-5 bg-white text-indigo-600 rounded-2xl font-black uppercase tracking-wider text-xs whitespace-nowrap hover:shadow-xl hover:shadow-white/20 transition-all hover:scale-105 active:scale-95 border border-white/20 inline-flex items-center gap-2"
+                                >
+                                    <Plus size={16} /> {t('filters.create', { ns: 'trainingPlan' })}
                                 </button>
                             )}
                         </div>
@@ -2804,8 +2879,10 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                 </div>
             </div>
 
+            {viewMode === 'plan' && isHRUser && <TrainingPlanManager ref={trainingPlanRef} employees={employees} />}
+
             {/* Export & Import Bar (Above Filter) */}
-            {(effectiveRole === 'HR' || effectiveRole === 'HR_ADMIN') && isManagementMode && (
+            {viewMode !== 'plan' && (effectiveRole === 'HR' || effectiveRole === 'HR_ADMIN') && isManagementMode && (
                 <div className="flex justify-end gap-3 -mb-4 relative z-10">
                     <input
                         type="file"
@@ -2840,7 +2917,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             )}
 
             {/* Global Filter Bar */}
-            <div className="bg-white/50 backdrop-blur-md p-4 rounded-3xl shadow-[0_4px_20px_rgb(0,0,0,0.03)] border border-slate-100 flex flex-col md:flex-row gap-5 items-center justify-between mb-8">
+            {viewMode !== 'plan' && <div className="bg-white/50 backdrop-blur-md p-4 rounded-3xl shadow-[0_4px_20px_rgb(0,0,0,0.03)] border border-slate-100 flex flex-col md:flex-row gap-5 items-center justify-between mb-8">
                 <div className="relative w-full md:w-96 group">
                     <div className="absolute left-4 top-3.5 text-slate-400 group-focus-within:text-indigo-500 transition-colors">
                         <Clock size={18} />
@@ -2889,7 +2966,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                         </div>
                     </div>
                 </div>
-            </div>
+            </div>}
 
 
             {
@@ -3635,6 +3712,38 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                                         />
                                     </div>
                                 </div>
+
+                                {/* Training Plan link (HR) */}
+                                {isHRUser && (
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">{t('sessionLink.label', { ns: 'trainingPlan' })}</label>
+                                        <div className="flex flex-col sm:flex-row gap-2">
+                                            <select
+                                                className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none bg-white text-slate-600"
+                                                value={formData.training_plan_id ?? ''}
+                                                onChange={e => selectTrainingPlan(e.target.value ? Number(e.target.value) : null)}
+                                            >
+                                                <option value="">{t('sessionLink.none', { ns: 'trainingPlan' })}</option>
+                                                {formData.training_plan_id && !trainingPlans.some(p => p.id === formData.training_plan_id) && (
+                                                    <option value={formData.training_plan_id}>#{formData.training_plan_id}</option>
+                                                )}
+                                                {trainingPlans.map(p => (
+                                                    <option key={p.id} value={p.id}>{p.title} ({p.period_start.slice(0, 7)} – {p.period_end.slice(0, 7)}){p.target_label ? ` • ${p.target_label}` : ''}</option>
+                                                ))}
+                                            </select>
+                                            {formData.training_plan_id && (
+                                                <button
+                                                    type="button"
+                                                    onClick={addOutstandingParticipants}
+                                                    disabled={addingOutstanding}
+                                                    className="px-3 py-2.5 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold hover:bg-indigo-100 disabled:opacity-50 whitespace-nowrap"
+                                                >
+                                                    {t('sessionLink.addOutstanding', { ns: 'trainingPlan' })}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
 
                                 {/* Training GRI Type */}
                                 <div>

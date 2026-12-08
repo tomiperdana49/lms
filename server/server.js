@@ -5981,6 +5981,7 @@ app.post('/api/meetings', async (req, res) => {
         );
 
         await syncMeetingClosedAt(result.insertId);
+        if (m.training_plan_id) await setMeetingTrainingPlan(result.insertId, m.training_plan_id);
         const newMeeting = { ...m, id: result.insertId, guests };
 
         if (guests.emails.length > 0) {
@@ -6301,6 +6302,7 @@ app.put('/api/meetings/:id', async (req, res) => {
             ]
         );
         await syncMeetingClosedAt(id);
+        if (has('training_plan_id')) await setMeetingTrainingPlan(id, m.training_plan_id);
 
         const updated = await query('SELECT * FROM meetings WHERE id = ?', [id]);
         const r = updated[0];
@@ -6366,6 +6368,582 @@ app.delete('/api/meetings/:id', async (req, res) => {
 
 // --- POST TRAINING EVALUATION ---
 // HR builds/manages Likert-scale (1-4) evaluation form templates here. Not yet wired to any
+// --- TRAINING PLAN (Internal Training Learning Plan) ---
+// HR plans each internal training program (training_plans): trainers, category, a target audience
+// rule, a period and planned sessions per month. Sessions (meetings) link to a plan through
+// meetings.training_plan_id. Everything else is computed, never stored:
+//   - Realized sessions = linked sessions that are closed (is_closed = 1), by the month of their date.
+//     Deleted sessions don't count; open ones show as scheduled (date ahead) or not yet closed.
+//   - Target audience = the active employees the rule resolves to today (so new employees who match
+//     join automatically), limited to the plan's branches (none = every branch), plus HR's manual
+//     additions, minus HR's exclusions.
+//   - Completed = target employees who attended at least one closed linked session (counted once);
+//     Outstanding = the rest. Attendance follows getMeetingAttendeeEmployeeIds.
+//   - Every attendee is either targeted (invited by HR/host) or self-registered (joined through an
+//     approved meeting_join_requests row for the session they first attended). Self-registered
+//     attendees outside the target audience are listed too, but never count toward completion.
+const TRAINING_PLAN_AUDIENCE_LISTS = ['branches', 'organizations', 'positions', 'job_levels', 'status_joins'];
+const TRAINING_PLAN_EMPLOYEE_COLUMNS = {
+    branches: 'branch_name', organizations: 'organization_name', positions: 'job_position',
+    job_levels: 'job_level', status_joins: 'status_join',
+};
+const ACTIVE_EMPLOYEE_SQL = `e.deleted_at IS NULL AND (e.active_status IS NULL OR e.active_status != 'Resign')`;
+
+const parsePlanJson = (value, fallback) => {
+    if (value === null || value === undefined || value === '') return fallback;
+    if (typeof value !== 'string') return value;
+    try { return JSON.parse(value); } catch { return fallback; }
+};
+const cleanStringList = (list) => [...new Set((Array.isArray(list) ? list : [])
+    .map(v => String(v ?? '').trim()).filter(Boolean))];
+
+// Normalizes an audience rule from the client. mode 'rule': every non-empty list narrows the set
+// (values within a list are OR-ed), joined_in_period keeps only employees who joined within the
+// plan's period ("Karyawan Baru"); no criteria at all = every active employee. mode 'manual': only
+// include_ids. include_ids/exclude_ids apply in both modes.
+const normalizeTrainingPlanAudience = (raw) => {
+    const a = raw && typeof raw === 'object' ? raw : {};
+    const audience = { mode: a.mode === 'manual' ? 'manual' : 'rule', joined_in_period: !!a.joined_in_period };
+    for (const key of TRAINING_PLAN_AUDIENCE_LISTS) audience[key] = cleanStringList(a[key]);
+    audience.include_ids = cleanStringList(a.include_ids);
+    audience.exclude_ids = cleanStringList(a.exclude_ids).filter(id => !audience.include_ids.includes(id));
+    return audience;
+};
+
+// Schedule pattern: one or more rules { weekday: 0-6 (0 = Sunday), week: 0 = every week, 1-5 = only
+// the n-th such weekday of the month, -1 = the last one; start_time / end_time 'HH:MM' }. Planned
+// sessions per month are always derived from these rules and the plan's period - never typed in.
+const TRAINING_PLAN_RULE_WEEKS = [0, 1, 2, 3, 4, 5, -1];
+const normalizeScheduleRules = (raw) => {
+    const seen = new Set();
+    const out = [];
+    for (const r of Array.isArray(raw) ? raw : []) {
+        const weekday = Number(r?.weekday);
+        const week = Number(r?.week ?? 0);
+        if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || !TRAINING_PLAN_RULE_WEEKS.includes(week)) continue;
+        const time = (v) => (/^\d{2}:\d{2}$/.test(String(v || '')) ? String(v) : '');
+        const key = `${weekday}|${week}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ weekday, week, start_time: time(r.start_time), end_time: time(r.end_time) });
+    }
+    return out.slice(0, 14);
+};
+
+// Planned sessions per month (YYYY-MM -> count) for the rules within [periodStart, periodEnd].
+const computeMonthlyTargets = (rules, periodStart, periodEnd) => {
+    const out = {};
+    if (!rules.length || !periodStart || !periodEnd) return out;
+    const d = new Date(`${periodStart}T00:00:00Z`);
+    const last = new Date(`${periodEnd}T00:00:00Z`);
+    for (let guard = 0; d <= last && guard < 3700; guard++, d.setUTCDate(d.getUTCDate() + 1)) {
+        const day = d.getUTCDate();
+        const daysInMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+        const nth = Math.floor((day - 1) / 7) + 1;
+        const isLast = day + 7 > daysInMonth;
+        const matches = rules.some(r => r.weekday === d.getUTCDay() && (r.week === 0 || r.week === nth || (r.week === -1 && isLast)));
+        if (matches) {
+            const ym = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}`;
+            out[ym] = (out[ym] || 0) + 1;
+        }
+    }
+    return out;
+};
+
+const toYmd = (value) => {
+    if (!value) return null;
+    if (value instanceof Date) {
+        return `${value.getFullYear()}-${pad2(value.getMonth() + 1)}-${pad2(value.getDate())}`;
+    }
+    const s = String(value).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+};
+
+const TRAINING_PLAN_COLUMNS = `id, title, trainers_json, competency_type, branches_json, target_label, audience_json, schedule_note,
+    DATE_FORMAT(period_start, '%Y-%m-%d') AS period_start, DATE_FORMAT(period_end, '%Y-%m-%d') AS period_end,
+    schedule_rules_json, monthly_targets_json, created_by, updated_by, created_at, updated_at`;
+
+const mapTrainingPlanRow = (row) => {
+    const scheduleRules = normalizeScheduleRules(parsePlanJson(row.schedule_rules_json, []));
+    // Branches the plan runs for (empty = every branch). Older plans kept them as an audience
+    // criterion; they move up to the plan here.
+    const audience = normalizeTrainingPlanAudience(parsePlanJson(row.audience_json, {}));
+    const branches = cleanStringList([...parsePlanJson(row.branches_json, []), ...audience.branches]);
+    audience.branches = [];
+    return {
+    id: row.id,
+    title: row.title,
+    trainers: parsePlanJson(row.trainers_json, []),
+    competency_type: row.competency_type || '',
+    branches,
+    target_label: row.target_label || '',
+    audience,
+    schedule_note: row.schedule_note || '',
+    period_start: row.period_start,
+    period_end: row.period_end,
+    schedule_rules: scheduleRules,
+    // Plans saved before schedule rules existed keep their stored numbers.
+    monthly_targets: scheduleRules.length
+        ? computeMonthlyTargets(scheduleRules, row.period_start, row.period_end)
+        : parsePlanJson(row.monthly_targets_json, {}),
+    created_by: row.created_by,
+    updated_by: row.updated_by,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    };
+};
+
+// The active employees a plan's audience resolves to, each with what the report needs.
+// `branches` = the plan's branches (empty = all); they narrow rule-based targets only - employees
+// HR adds by hand are kept whatever their branch.
+const resolveTrainingPlanAudience = async (audience, periodStart, periodEnd, branches = []) => {
+    const cols = `e.id_employee, e.full_name, e.email, e.branch_name, e.organization_name, e.job_position, e.job_level, e.status_join, e.join_date`;
+    const byId = new Map();
+    if (audience.mode === 'rule') {
+        const where = [ACTIVE_EMPLOYEE_SQL];
+        const params = [];
+        for (const key of TRAINING_PLAN_AUDIENCE_LISTS) {
+            if (audience[key].length === 0) continue;
+            where.push(`e.${TRAINING_PLAN_EMPLOYEE_COLUMNS[key]} IN (?)`);
+            params.push(audience[key]);
+        }
+        if (branches.length > 0) {
+            where.push('e.branch_name IN (?)');
+            params.push(branches);
+        }
+        if (audience.joined_in_period) {
+            where.push('LEFT(e.join_date, 10) BETWEEN ? AND ?');
+            params.push(periodStart, periodEnd);
+        }
+        for (const e of await query(`SELECT ${cols} FROM employees e WHERE ${where.join(' AND ')}`, params)) byId.set(String(e.id_employee), e);
+    }
+    if (audience.include_ids.length > 0) {
+        for (const e of await query(`SELECT ${cols} FROM employees e WHERE ${ACTIVE_EMPLOYEE_SQL} AND e.id_employee IN (?)`, [audience.include_ids])) {
+            byId.set(String(e.id_employee), e);
+        }
+    }
+    for (const id of audience.exclude_ids) byId.delete(id);
+    return [...byId.values()].sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)));
+};
+
+// A linked session's status for the plan: Done (closed), Scheduled (open, today or later) or
+// Unclosed (open, date already passed - the host hasn't finalized it yet).
+const trainingSessionStatus = (session, todayYmd) => {
+    if (Number(session.is_closed) === 1) return 'Done';
+    return session.date >= todayYmd ? 'Scheduled' : 'Unclosed';
+};
+
+// Sessions linked to the given plans (not deleted), with attendees for closed ones.
+const loadTrainingPlanSessions = async (planIds) => {
+    if (planIds.length === 0) return [];
+    const rows = await query(
+        `SELECT id, title, DATE_FORMAT(date, '%Y-%m-%d') AS date, time, host, location, type, is_closed,
+                guests_json, cost_report_json, training_plan_id
+         FROM meetings WHERE deleted_at IS NULL AND training_plan_id IN (?) ORDER BY date ASC, id ASC`,
+        [planIds]
+    );
+    const selfRegistered = new Map(); // meeting id -> Set(employee id) with an approved join request
+    if (rows.length > 0) {
+        for (const jr of await query(
+            `SELECT meeting_id, employee_id FROM meeting_join_requests WHERE status = 'Approved' AND meeting_id IN (?)`,
+            [rows.map(r => r.id)]
+        )) {
+            if (!selfRegistered.has(jr.meeting_id)) selfRegistered.set(jr.meeting_id, new Set());
+            selfRegistered.get(jr.meeting_id).add(String(jr.employee_id));
+        }
+    }
+    for (const r of rows) {
+        r.self_registered_ids = selfRegistered.get(r.id) || new Set();
+        r.attendee_ids = Number(r.is_closed) === 1 ? (await getMeetingAttendeeEmployeeIds(r)).map(String) : [];
+        const guests = parsePlanJson(r.guests_json, {});
+        r.invited_count = Array.isArray(guests?.employee_ids) ? guests.employee_ids.length : Number(guests?.count || 0);
+        delete r.guests_json;
+        delete r.cost_report_json;
+    }
+    return rows;
+};
+
+// Plan vs realization for one plan. `branch` (optional) narrows the audience to that branch.
+const summarizeTrainingPlan = (plan, sessions, audience, todayYmd, branch) => {
+    const months = {};
+    const touch = (ym) => (months[ym] ||= { planned: 0, realized: 0, scheduled: 0, unclosed: 0 });
+    for (const [ym, n] of Object.entries(plan.monthly_targets)) touch(ym).planned = Number(n) || 0;
+
+    const firstAttendance = new Map(); // employee id -> { date, session_id }
+    for (const s of sessions) {
+        const status = trainingSessionStatus(s, todayYmd);
+        const m = touch(s.date.slice(0, 7));
+        if (status === 'Done') m.realized++;
+        else if (status === 'Scheduled') m.scheduled++;
+        else m.unclosed++;
+        for (const id of s.attendee_ids) {
+            if (!firstAttendance.has(id)) firstAttendance.set(id, { date: s.date, session_id: s.id, session_title: s.title, self_registered: s.self_registered_ids.has(id) });
+        }
+    }
+
+    const target = branch ? audience.filter(e => e.branch_name === branch) : audience;
+    const participants = target.map(e => ({
+        id_employee: String(e.id_employee),
+        full_name: e.full_name,
+        email: e.email,
+        branch_name: e.branch_name,
+        organization_name: e.organization_name,
+        job_position: e.job_position,
+        join_date: e.join_date,
+        attended: firstAttendance.get(String(e.id_employee)) || null,
+    }));
+    const completed = participants.filter(p => p.attended).length;
+
+    const byBranch = new Map();
+    for (const p of participants) {
+        const key = p.branch_name || '-';
+        const b = byBranch.get(key) || { branch: key, target: 0, completed: 0 };
+        b.target++;
+        if (p.attended) b.completed++;
+        byBranch.set(key, b);
+    }
+
+    const totals = Object.values(months).reduce((t, m) => ({
+        planned: t.planned + m.planned, realized: t.realized + m.realized,
+        scheduled: t.scheduled + m.scheduled, unclosed: t.unclosed + m.unclosed,
+    }), { planned: 0, realized: 0, scheduled: 0, unclosed: 0 });
+
+    // How attendees got into the session: invited (targeted) vs an approved join request
+    // (self-registered). Self-registered attendees outside the target are kept for the detail list.
+    const targetIds = new Set(participants.map(p => p.id_employee));
+    const allTargetIds = new Set(audience.map(e => String(e.id_employee)));
+    let targetedAttendees = 0;
+    let selfRegisteredAttendees = 0;
+    const selfRegisteredOutside = [];
+    for (const [id, a] of firstAttendance) {
+        if (branch && !targetIds.has(id)) continue; // outside the branch filter (branch unknown for non-targets)
+        if (a.self_registered) selfRegisteredAttendees++; else targetedAttendees++;
+        if (a.self_registered && !allTargetIds.has(id)) selfRegisteredOutside.push({ id_employee: id, attended: a });
+    }
+
+    return {
+        months,
+        totals,
+        session_achievement: totals.planned > 0 ? Math.round((totals.realized / totals.planned) * 1000) / 10 : null,
+        target_participants: participants.length,
+        completed_participants: completed,
+        outstanding_participants: participants.length - completed,
+        participant_completion: participants.length > 0 ? Math.round((completed / participants.length) * 1000) / 10 : null,
+        attendees_targeted: targetedAttendees,
+        attendees_self_registered: selfRegisteredAttendees,
+        self_registered_outside: selfRegisteredOutside,
+        branch_stats: [...byBranch.values()].sort((a, b) => a.branch.localeCompare(b.branch)),
+        participants,
+    };
+};
+
+const readTrainingPlanBody = (body) => {
+    const b = body || {};
+    const title = String(b.title || '').trim();
+    const periodStart = toYmd(b.period_start);
+    const periodEnd = toYmd(b.period_end);
+    if (!title) return { error: 'title is required' };
+    if (!periodStart || !periodEnd) return { error: 'period_start and period_end are required (YYYY-MM-DD)' };
+    if (periodEnd < periodStart) return { error: 'period_end must not be before period_start' };
+    const scheduleRules = normalizeScheduleRules(b.schedule_rules);
+    if (scheduleRules.length === 0) return { error: 'schedule_rules needs at least one day (weekday + week)' };
+    return {
+        title,
+        trainers: cleanStringList(b.trainers),
+        competency_type: String(b.competency_type || '').trim() || null,
+        branches: cleanStringList([...(Array.isArray(b.branches) ? b.branches : []), ...(b.audience?.branches || [])]),
+        target_label: String(b.target_label || '').trim() || null,
+        audience: { ...normalizeTrainingPlanAudience(b.audience), branches: [] },
+        schedule_note: String(b.schedule_note || '').trim().slice(0, 500) || null,
+        period_start: periodStart,
+        period_end: periodEnd,
+        schedule_rules: scheduleRules,
+        // Stored only as a record of what was planned at save time; reads recompute from the rules.
+        monthly_targets: computeMonthlyTargets(scheduleRules, periodStart, periodEnd),
+    };
+};
+
+const getTrainingPlan = async (id) => {
+    const [row] = await query(`SELECT ${TRAINING_PLAN_COLUMNS} FROM training_plans WHERE id = ? AND deleted_at IS NULL`, [id]);
+    return row ? mapTrainingPlanRow(row) : null;
+};
+
+// Links (or with planId null, unlinks) a session. Unknown/deleted plan ids are rejected silently
+// to null rather than failing the whole session save.
+const setMeetingTrainingPlan = async (meetingId, planId) => {
+    let value = null;
+    if (planId !== null && planId !== undefined && planId !== '') {
+        const plan = await getTrainingPlan(Number(planId));
+        value = plan ? plan.id : null;
+    }
+    await query('UPDATE meetings SET training_plan_id = ? WHERE id = ?', [value, meetingId]);
+};
+
+const requireHR = (req, res) => {
+    if (isHRRole(req.user?.role)) return true;
+    res.status(403).json({ error: 'HR access required' });
+    return false;
+};
+
+// Values HR can pick from when defining an audience.
+app.get('/api/training-plans/options', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const distinct = async (col) => (await query(
+            `SELECT DISTINCT e.${col} AS v FROM employees e WHERE ${ACTIVE_EMPLOYEE_SQL} AND e.${col} IS NOT NULL AND e.${col} <> '' ORDER BY v`
+        )).map(r => r.v);
+        res.json({
+            branches: await distinct('branch_name'),
+            organizations: await distinct('organization_name'),
+            positions: await distinct('job_position'),
+            job_levels: await distinct('job_level'),
+            status_joins: await distinct('status_join'),
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Who an audience rule resolves to right now - for the plan form's live preview.
+app.post('/api/training-plans/audience-preview', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const audience = normalizeTrainingPlanAudience(req.body?.audience);
+        const periodStart = toYmd(req.body?.period_start) || '1900-01-01';
+        const periodEnd = toYmd(req.body?.period_end) || '2999-12-31';
+        const employees = await resolveTrainingPlanAudience(audience, periodStart, periodEnd, cleanStringList(req.body?.branches));
+        res.json({
+            count: employees.length,
+            employees: employees.map(e => ({
+                id_employee: e.id_employee, full_name: e.full_name, branch_name: e.branch_name,
+                organization_name: e.organization_name, job_position: e.job_position,
+            })),
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Plan vs realization report: one row per plan overlapping the year (or ?from/?to months), with
+// monthly planned/realized, session achievement and participant completion. Filters: branch (plan's
+// audience in that branch), competency_type, q (title/trainer). Plans without a target in the
+// branch are left out when filtering by branch.
+app.get('/api/training-plans/report', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const year = Number(req.query.year) || new Date().getFullYear();
+        const from = /^\d{4}-\d{2}$/.test(String(req.query.from || '')) ? String(req.query.from) : `${year}-01`;
+        const to = /^\d{4}-\d{2}$/.test(String(req.query.to || '')) ? String(req.query.to) : `${year}-12`;
+        const branch = String(req.query.branch || '').trim() || null;
+        const category = String(req.query.competency_type || '').trim() || null;
+        const q = String(req.query.q || '').trim().toLowerCase();
+        const todayYmd = toYmd(new Date(Date.now() + 7 * 3600 * 1000).toISOString());
+
+        const plans = (await query(
+            `SELECT ${TRAINING_PLAN_COLUMNS} FROM training_plans
+             WHERE deleted_at IS NULL AND DATE_FORMAT(period_start, '%Y-%m') <= ? AND DATE_FORMAT(period_end, '%Y-%m') >= ?
+             ORDER BY title ASC, period_start ASC`, [to, from]
+        )).map(mapTrainingPlanRow)
+            .filter(p => !category || p.competency_type === category)
+            .filter(p => !q || p.title.toLowerCase().includes(q) || p.trainers.some(t => t.toLowerCase().includes(q)));
+
+        const sessions = await loadTrainingPlanSessions(plans.map(p => p.id));
+        const rows = [];
+        // Unique people across the listed plans (one employee can be targeted by several plans).
+        const people = new Map(); // employee id -> has an outstanding plan
+
+        for (const plan of plans) {
+            const planSessions = sessions.filter(s => s.training_plan_id === plan.id);
+            const audience = await resolveTrainingPlanAudience(plan.audience, plan.period_start, plan.period_end, plan.branches);
+            const summary = summarizeTrainingPlan(plan, planSessions, audience, todayYmd, branch);
+            // Filtering by branch: plans set to that branch, or all-branch plans with targets there.
+            if (branch && (plan.branches.length > 0 ? !plan.branches.includes(branch) : summary.target_participants === 0)) continue;
+            // Months outside the requested range don't count toward this report's totals.
+            const months = Object.fromEntries(Object.entries(summary.months).filter(([ym]) => ym >= from && ym <= to));
+            const totals = Object.values(months).reduce((t, m) => ({
+                planned: t.planned + m.planned, realized: t.realized + m.realized,
+                scheduled: t.scheduled + m.scheduled, unclosed: t.unclosed + m.unclosed,
+            }), { planned: 0, realized: 0, scheduled: 0, unclosed: 0 });
+            const { participants, self_registered_outside, ...rest } = summary;
+            for (const pt of participants) people.set(pt.id_employee, (people.get(pt.id_employee) || false) || !pt.attended);
+            rows.push({
+                ...plan,
+                ...rest,
+                months,
+                totals,
+                session_achievement: totals.planned > 0 ? Math.round((totals.realized / totals.planned) * 1000) / 10 : null,
+                session_count: planSessions.length,
+            });
+        }
+
+        const [{ n: unlinked }] = await query(
+            `SELECT COUNT(*) AS n FROM meetings WHERE deleted_at IS NULL AND training_plan_id IS NULL
+             AND DATE_FORMAT(date, '%Y-%m') BETWEEN ? AND ?`, [from, to]
+        );
+        const outstandingPeople = [...people.values()].filter(Boolean).length;
+        res.json({
+            from, to, branch, plans: rows, unlinked_sessions: Number(unlinked),
+            people: { targeted: people.size, fully_completed: people.size - outstandingPeople, with_outstanding: outstandingPeople },
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Every plan (list for pickers, e.g. Buat Sesi), newest period first.
+app.get('/api/training-plans', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const rows = await query(`SELECT ${TRAINING_PLAN_COLUMNS} FROM training_plans WHERE deleted_at IS NULL ORDER BY period_start DESC, title ASC`);
+        res.json(rows.map(mapTrainingPlanRow));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// One plan with its sessions, monthly plan vs realization, and the full participant list
+// (completed with the first session attended, or outstanding).
+app.get('/api/training-plans/:id', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const plan = await getTrainingPlan(Number(req.params.id));
+        if (!plan) return res.status(404).json({ error: 'Training plan not found' });
+        const todayYmd = toYmd(new Date(Date.now() + 7 * 3600 * 1000).toISOString());
+        const sessions = await loadTrainingPlanSessions([plan.id]);
+        const audience = await resolveTrainingPlanAudience(plan.audience, plan.period_start, plan.period_end, plan.branches);
+        const summary = summarizeTrainingPlan(plan, sessions, audience, todayYmd, String(req.query.branch || '').trim() || null);
+        if (summary.self_registered_outside.length > 0) {
+            const people = new Map((await query(
+                `SELECT id_employee, full_name, email, branch_name, organization_name, job_position, join_date FROM employees WHERE id_employee IN (?)`,
+                [summary.self_registered_outside.map(p => p.id_employee)]
+            )).map(e => [String(e.id_employee), e]));
+            summary.self_registered_outside = summary.self_registered_outside.map(p => ({ ...(people.get(p.id_employee) || { full_name: p.id_employee }), ...p }));
+        }
+        res.json({
+            ...plan,
+            ...summary,
+            sessions: sessions.map(s => ({
+                id: s.id, title: s.title, date: s.date, time: s.time, host: s.host, location: s.location, type: s.type,
+                status: trainingSessionStatus(s, todayYmd), attendee_count: s.attendee_ids.length, invited_count: s.invited_count,
+            })),
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/training-plans', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const p = readTrainingPlanBody(req.body);
+        if (p.error) return res.status(400).json({ error: p.error });
+        const by = req.user?.name || req.user?.email || null;
+        const result = await query(
+            `INSERT INTO training_plans (title, trainers_json, competency_type, branches_json, target_label, audience_json, schedule_note,
+                period_start, period_end, schedule_rules_json, monthly_targets_json, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [p.title, JSON.stringify(p.trainers), p.competency_type, JSON.stringify(p.branches), p.target_label, JSON.stringify(p.audience), p.schedule_note,
+                p.period_start, p.period_end, JSON.stringify(p.schedule_rules), JSON.stringify(p.monthly_targets), by, by]
+        );
+        const plan = await getTrainingPlan(result.insertId);
+        res.json({ ...plan, auto_linked_sessions: await autoLinkTrainingPlanSessions(plan) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.put('/api/training-plans/:id', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const existing = await getTrainingPlan(Number(req.params.id));
+        if (!existing) return res.status(404).json({ error: 'Training plan not found' });
+        const p = readTrainingPlanBody(req.body);
+        if (p.error) return res.status(400).json({ error: p.error });
+        await query(
+            `UPDATE training_plans SET title = ?, trainers_json = ?, competency_type = ?, branches_json = ?, target_label = ?, audience_json = ?,
+                schedule_note = ?, period_start = ?, period_end = ?, schedule_rules_json = ?, monthly_targets_json = ?, updated_by = ? WHERE id = ?`,
+            [p.title, JSON.stringify(p.trainers), p.competency_type, JSON.stringify(p.branches), p.target_label, JSON.stringify(p.audience), p.schedule_note,
+                p.period_start, p.period_end, JSON.stringify(p.schedule_rules), JSON.stringify(p.monthly_targets), req.user?.name || req.user?.email || null, existing.id]
+        );
+        const plan = await getTrainingPlan(existing.id);
+        res.json({ ...plan, auto_linked_sessions: await autoLinkTrainingPlanSessions(plan) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Soft delete. Its sessions stay, just no longer linked to a plan.
+app.delete('/api/training-plans/:id', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const existing = await getTrainingPlan(Number(req.params.id));
+        if (!existing) return res.status(404).json({ error: 'Training plan not found' });
+        await query('UPDATE training_plans SET deleted_at = NOW(), updated_by = ? WHERE id = ?', [req.user?.name || req.user?.email || null, existing.id]);
+        await query('UPDATE meetings SET training_plan_id = NULL WHERE training_plan_id = ?', [existing.id]);
+        res.json({ success: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Sessions that could belong to a plan: not deleted, not linked to any plan, dated within the plan's
+// period. `suggested` = the title resembles the plan's (numbers in it must match - ISO 27001 is not
+// ISO 9001), or partly resembles it and the host is one of the plan's trainers. Suggested first.
+const findTrainingPlanCandidates = async (plan) => {
+    const rows = await query(
+        `SELECT id, title, DATE_FORMAT(date, '%Y-%m-%d') AS date, time, host, is_closed FROM meetings
+         WHERE deleted_at IS NULL AND training_plan_id IS NULL AND date BETWEEN ? AND ? ORDER BY date ASC`,
+        [plan.period_start, plan.period_end]
+    );
+    const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const planTitle = norm(plan.title);
+    const planWords = new Set(planTitle.split(' ').filter(w => w.length > 2));
+    const planNumbers = planTitle.split(' ').filter(w => /^\d+$/.test(w));
+    const trainers = plan.trainers.map(norm).filter(Boolean);
+    const scored = rows.map(r => {
+        const t = norm(r.title);
+        const tokens = t.split(' ');
+        const words = tokens.filter(w => w.length > 2);
+        const overlap = planWords.size ? words.filter(w => planWords.has(w)).length / planWords.size : 0;
+        const host = norm(r.host);
+        const trainerMatch = !!host && trainers.some(tr => host.includes(tr) || tr.includes(host));
+        const numbersMatch = planNumbers.every(n => tokens.includes(n));
+        const similar = t === planTitle || t.includes(planTitle) || planTitle.includes(t) || overlap >= 0.6;
+        return { ...r, suggested: numbersMatch && (similar || (overlap >= 0.4 && trainerMatch)), trainer_match: trainerMatch };
+    });
+    scored.sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.date.localeCompare(b.date));
+    return scored;
+};
+
+// Links every suggested candidate session to the plan, except ones HR unlinked by hand from it
+// (excluded_sessions_json). Runs whenever a plan is created or saved. Returns how many were linked.
+const autoLinkTrainingPlanSessions = async (plan) => {
+    const [row] = await query('SELECT excluded_sessions_json FROM training_plans WHERE id = ?', [plan.id]);
+    const excluded = new Set(parsePlanJson(row?.excluded_sessions_json, []).map(Number));
+    const ids = (await findTrainingPlanCandidates(plan)).filter(c => c.suggested && !excluded.has(c.id)).map(c => c.id);
+    if (ids.length === 0) return 0;
+    const result = await query('UPDATE meetings SET training_plan_id = ? WHERE id IN (?) AND training_plan_id IS NULL AND deleted_at IS NULL', [plan.id, ids]);
+    return result.affectedRows || 0;
+};
+
+app.get('/api/training-plans/:id/candidate-sessions', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const plan = await getTrainingPlan(Number(req.params.id));
+        if (!plan) return res.status(404).json({ error: 'Training plan not found' });
+        res.json(await findTrainingPlanCandidates(plan));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Link / unlink sessions: { add: [meetingId], remove: [meetingId] }. A session already linked to a
+// different plan is moved to this one only when listed in add.
+app.put('/api/training-plans/:id/sessions', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const plan = await getTrainingPlan(Number(req.params.id));
+        if (!plan) return res.status(404).json({ error: 'Training plan not found' });
+        const ids = (list) => [...new Set((Array.isArray(list) ? list : []).map(Number).filter(n => Number.isInteger(n) && n > 0))];
+        const add = ids(req.body?.add);
+        const remove = ids(req.body?.remove);
+        if (add.length) await query('UPDATE meetings SET training_plan_id = ? WHERE id IN (?) AND deleted_at IS NULL', [plan.id, add]);
+        if (remove.length) await query('UPDATE meetings SET training_plan_id = NULL WHERE id IN (?) AND training_plan_id = ?', [remove, plan.id]);
+        // Remember sessions HR unlinked by hand so saving the plan doesn't auto-link them back;
+        // linking one by hand again lifts that.
+        if (add.length || remove.length) {
+            const [row] = await query('SELECT excluded_sessions_json FROM training_plans WHERE id = ?', [plan.id]);
+            const excluded = new Set(parsePlanJson(row?.excluded_sessions_json, []).map(Number));
+            add.forEach(id => excluded.delete(id));
+            remove.forEach(id => excluded.add(id));
+            await query('UPDATE training_plans SET excluded_sessions_json = ? WHERE id = ?', [JSON.stringify([...excluded]), plan.id]);
+        }
+        res.json({ success: true, added: add.length, removed: remove.length });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // Internal Training meeting/attendee/supervisor flow - meeting_id and the attendee-facing
 // endpoints below are dormant scaffolding for that future flow, kept so it doesn't need to be
 // rebuilt from scratch once that's ready to turn on.

@@ -26,6 +26,7 @@ import enQuizReportList from './locales/en/quizReportList.json';
 import enReadingLogPage from './locales/en/readingLogPage.json';
 import enTrainingExternalManager from './locales/en/trainingExternalManager.json';
 import enTrainingInternalList from './locales/en/trainingInternalList.json';
+import enTrainingPlan from './locales/en/trainingPlan.json';
 import enUserManagement from './locales/en/userManagement.json';
 import enCompetencyTemplate from './locales/en/competencyTemplate.json';
 import enCompetencyTeam from './locales/en/competencyTeam.json';
@@ -58,6 +59,7 @@ import idQuizReportList from './locales/id/quizReportList.json';
 import idReadingLogPage from './locales/id/readingLogPage.json';
 import idTrainingExternalManager from './locales/id/trainingExternalManager.json';
 import idTrainingInternalList from './locales/id/trainingInternalList.json';
+import idTrainingPlan from './locales/id/trainingPlan.json';
 import idUserManagement from './locales/id/userManagement.json';
 import idCompetencyTemplate from './locales/id/competencyTemplate.json';
 import idCompetencyTeam from './locales/id/competencyTeam.json';
@@ -115,6 +117,7 @@ i18n
                 readingLogPage: enReadingLogPage,
                 trainingExternalManager: enTrainingExternalManager,
                 trainingInternalList: enTrainingInternalList,
+                trainingPlan: enTrainingPlan,
                 userManagement: enUserManagement,
                 competencyTemplate: enCompetencyTemplate,
                 competencyTeam: enCompetencyTeam,
@@ -148,6 +151,7 @@ i18n
                 readingLogPage: idReadingLogPage,
                 trainingExternalManager: idTrainingExternalManager,
                 trainingInternalList: idTrainingInternalList,
+                trainingPlan: idTrainingPlan,
                 userManagement: idUserManagement,
                 competencyTemplate: idCompetencyTemplate,
                 competencyTeam: idCompetencyTeam,

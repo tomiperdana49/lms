@@ -80,6 +80,7 @@
     "history": "History",
     "list": "List",
     "recap": "Recap",
+    "plan": "Training Plan",
     "createSession": "Create Session"
   },
   "exportImportBar": {
