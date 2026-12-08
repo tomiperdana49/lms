@@ -6497,6 +6497,7 @@ const mapTrainingPlanRow = (row) => {
 // `branches` = the plan's branches (empty = all); they narrow rule-based targets only - employees
 // HR adds by hand are kept whatever their branch.
 const TRAINING_PLAN_INTERN_STATUS = 'Internship';
+const TRAINING_PLAN_PKL_POSITION = 'PKL';
 const resolveTrainingPlanAudience = async (audience, periodStart, periodEnd, branches = []) => {
     const cols = `e.id_employee, e.full_name, e.email, e.branch_name, e.organization_name, e.job_position, e.job_level, e.status_join, e.join_date`;
     const byId = new Map();
@@ -6512,11 +6513,15 @@ const resolveTrainingPlanAudience = async (audience, periodStart, periodEnd, bra
             where.push('e.branch_name IN (?)');
             params.push(branches);
         }
-        // Interns are never targeted by a rule unless HR picks the Internship status explicitly
-        // (or adds them by hand).
+        // Interns (Internship status) and PKL students are never targeted by a rule unless HR
+        // picks that status / position explicitly (or adds them by hand).
         if (!audience.status_joins.includes(TRAINING_PLAN_INTERN_STATUS)) {
             where.push("(e.status_join IS NULL OR e.status_join <> ?)");
             params.push(TRAINING_PLAN_INTERN_STATUS);
+        }
+        if (!audience.positions.includes(TRAINING_PLAN_PKL_POSITION) && !audience.status_joins.includes(TRAINING_PLAN_INTERN_STATUS)) {
+            where.push("(e.job_position IS NULL OR e.job_position <> ?)");
+            params.push(TRAINING_PLAN_PKL_POSITION);
         }
         if (audience.joined_in_period) {
             where.push('LEFT(e.join_date, 10) BETWEEN ? AND ?');
