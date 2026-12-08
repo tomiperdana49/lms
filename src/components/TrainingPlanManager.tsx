@@ -2,7 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type Re
 import { useTranslation } from 'react-i18next';
 import * as XLSX from 'xlsx-js-style';
 import {
-    CalendarRange, CheckCircle2, ChevronDown, Download, Link2, Pencil, Plus, RefreshCw, Search, Target, Trash2, Unlink, Users, X,
+    CalendarRange, CheckCircle2, ChevronDown, Download, History, Link2, Pencil, Plus, RefreshCw, Search, Target, Trash2, Unlink, Users, X,
 } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import type { Employee } from '../types';
@@ -45,6 +45,7 @@ interface PlanSummary {
     session_achievement: number | null;
     target_participants: number;
     completed_participants: number;
+    completed_prior: number; // of which marked "attended before" (no LMS session)
     outstanding_participants: number;
     participant_completion: number | null;
     attendees_targeted: number;
@@ -68,7 +69,8 @@ interface Participant {
     organization_name: string | null;
     job_position: string | null;
     join_date: string | null;
-    attended: { date: string; session_id: number; session_title: string; self_registered: boolean } | null;
+    // prior = HR marked them as having attended before the LMS recorded it (prior_note e.g. "2025").
+    attended: { date: string | null; session_id: number | null; session_title: string | null; self_registered: boolean; prior?: boolean; prior_note?: string } | null;
     outside_target?: boolean;
 }
 
@@ -466,6 +468,11 @@ const PlanDetailModal = ({ planId, onClose, onEdit, onChanged }: {
     const [selected, setSelected] = useState<number[]>([]);
     const [busy, setBusy] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
+    // "Attended before" panel: paste or upload NIKs / names from last year's records.
+    const [priorOpen, setPriorOpen] = useState(false);
+    const [priorText, setPriorText] = useState('');
+    const [priorNote, setPriorNote] = useState('');
+    const [priorResult, setPriorResult] = useState<{ marked: number; outside_target: number; not_found: string[] } | null>(null);
 
     const load = useCallback(() => {
         apiJson<PlanDetail>(`/api/training-plans/${planId}`).then(setDetail).catch(err => setError(err.message));
@@ -494,6 +501,42 @@ const PlanDetailModal = ({ planId, onClose, onEdit, onChanged }: {
             setSelected(rows.filter(r => r.suggested).map(r => r.id));
         } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
+        }
+    };
+
+    const priorLabel = (note?: string) => (note ? t('detail.priorWithNote', { note }) : t('detail.prior'));
+
+    const openPrior = () => {
+        setPriorOpen(true);
+        setPriorResult(null);
+        setPriorNote(prev => prev || (detail ? String(Number(detail.period_start.slice(0, 4)) - 1) : ''));
+    };
+
+    // Every non-empty cell of the first sheet becomes one line (NIK or name).
+    const readPriorFile = async (file: File) => {
+        try {
+            const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+            const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false });
+            const values = rows.flat().map(v => String(v ?? '').trim()).filter(Boolean);
+            setPriorText(prev => [prev.trim(), ...values].filter(Boolean).join('\n'));
+        } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+        }
+    };
+
+    const savePrior = async (entries: string[], remove: string[] = []) => {
+        setBusy(true);
+        try {
+            const result = await apiJson<{ marked: number; outside_target: number; not_found: string[] }>(`/api/training-plans/${planId}/prior-completions`, {
+                method: 'PUT', body: JSON.stringify({ entries, note: priorNote.trim(), remove }),
+            });
+            if (entries.length > 0) { setPriorResult(result); setPriorText(''); }
+            load();
+            onChanged();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+        } finally {
+            setBusy(false);
         }
     };
 
@@ -532,7 +575,7 @@ const PlanDetailModal = ({ planId, onClose, onEdit, onChanged }: {
             [t('excel.joinDate')]: p.join_date || '-',
             [t('excel.status')]: p.attended ? t('detail.completed') : t('detail.outstanding'),
             [t('excel.attendedDate')]: p.attended?.date || '-',
-            [t('excel.joinedVia')]: p.attended ? (p.attended.self_registered ? t('detail.selfRegistered') : t('detail.targeted')) : '-',
+            [t('excel.joinedVia')]: !p.attended ? '-' : p.attended.prior ? priorLabel(p.attended.prior_note) : p.attended.self_registered ? t('detail.selfRegistered') : t('detail.targeted'),
             [t('excel.inTarget')]: p.outside_target ? t('detail.no') : t('detail.yes'),
         }));
         const wb = XLSX.utils.book_new();
@@ -586,6 +629,7 @@ const PlanDetailModal = ({ planId, onClose, onEdit, onChanged }: {
                                     <p className="text-lg font-black text-slate-800">{detail.completed_participants} / {detail.target_participants}</p>
                                     <ProgressBar value={detail.participant_completion} tone="emerald" />
                                     <p className="text-xs text-slate-500 mt-1">{t('stats.participantCompletion')}: <b>{pct(detail.participant_completion)}</b></p>
+                                    {detail.completed_prior > 0 && <p className="text-xs text-teal-700">{t('stats.includesPrior', { count: detail.completed_prior })}</p>}
                                 </div>
                                 <div className="bg-rose-50 rounded-2xl p-3">
                                     <p className="text-[10px] font-black uppercase text-rose-400">{t('stats.outstanding')}</p>
@@ -634,10 +678,49 @@ const PlanDetailModal = ({ planId, onClose, onEdit, onChanged }: {
                                             <input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('detail.searchParticipant')}
                                                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-indigo-500" />
                                         </div>
+                                        <button onClick={openPrior} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:border-teal-500 hover:text-teal-600 flex items-center gap-1.5">
+                                            <History size={14} /> {t('detail.markPrior')}
+                                        </button>
                                         <button onClick={exportParticipants} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:border-emerald-500 hover:text-emerald-600 flex items-center gap-1.5">
                                             <Download size={14} /> {t('detail.exportParticipants')}
                                         </button>
                                     </div>
+                                    {priorOpen && (
+                                        <div className="border border-teal-100 bg-teal-50/40 rounded-2xl p-4 space-y-3">
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div>
+                                                    <p className="text-sm font-bold text-teal-800">{t('detail.priorTitle')}</p>
+                                                    <p className="text-xs text-slate-500">{t('detail.priorHint')}</p>
+                                                </div>
+                                                <button onClick={() => setPriorOpen(false)} className="p-1 rounded-lg text-slate-400 hover:bg-white"><X size={16} /></button>
+                                            </div>
+                                            <textarea value={priorText} onChange={e => setPriorText(e.target.value)} rows={5} placeholder={t('detail.priorPlaceholder')}
+                                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono outline-none focus:ring-2 focus:ring-teal-500 bg-white" />
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <label className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:border-teal-500 cursor-pointer flex items-center gap-1.5">
+                                                    <Download size={14} className="rotate-180" /> {t('detail.priorUpload')}
+                                                    <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) readPriorFile(f); e.target.value = ''; }} />
+                                                </label>
+                                                <label className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                                    {t('detail.priorNote')}
+                                                    <input value={priorNote} onChange={e => setPriorNote(e.target.value)} maxLength={50}
+                                                        className="w-24 px-2 py-1.5 rounded-lg border border-slate-200 text-sm text-slate-700 bg-white outline-none focus:ring-2 focus:ring-teal-500" />
+                                                </label>
+                                                <span className="text-xs text-slate-400">{t('detail.priorPreview', { label: priorLabel(priorNote.trim()) })}</span>
+                                                <button onClick={() => savePrior(priorText.split(/[\n,;\t]+/).map(v => v.trim()).filter(Boolean))}
+                                                    disabled={busy || !priorText.trim()}
+                                                    className="ml-auto px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold disabled:opacity-50">{t('detail.priorSave')}</button>
+                                            </div>
+                                            {priorResult && (
+                                                <div className="text-xs space-y-1">
+                                                    <p className="text-teal-700 font-bold">{t('detail.priorMarked', { count: priorResult.marked })}{priorResult.outside_target > 0 ? ` ${t('detail.priorOutside', { count: priorResult.outside_target })}` : ''}</p>
+                                                    {priorResult.not_found.length > 0 && (
+                                                        <p className="text-rose-600">{t('detail.priorNotFound', { count: priorResult.not_found.length })} <span className="font-mono">{priorResult.not_found.slice(0, 30).join(', ')}{priorResult.not_found.length > 30 ? ' …' : ''}</span></p>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                     <div className="border border-slate-100 rounded-2xl overflow-hidden">
                                         <table className="w-full text-sm">
                                             <thead className="bg-slate-50 text-[10px] font-black uppercase text-slate-400 tracking-wider">
@@ -662,7 +745,14 @@ const PlanDetailModal = ({ planId, onClose, onEdit, onChanged }: {
                                                         <td className="px-4 py-2.5">
                                                             {p.attended ? (
                                                                 <span className="flex flex-wrap items-center gap-1.5">
-                                                                    <span className="text-emerald-600 text-xs font-bold flex items-center gap-1"><CheckCircle2 size={14} /> {p.attended.date}</span>
+                                                                    {p.attended.prior ? (
+                                                                        <span className="text-[10px] font-black uppercase text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded flex items-center gap-1">
+                                                                            <History size={12} /> {priorLabel(p.attended.prior_note)}
+                                                                            <button onClick={() => savePrior([], [p.id_employee])} disabled={busy} title={t('detail.priorRemove')} className="ml-0.5 text-teal-500 hover:text-rose-600"><X size={11} /></button>
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="text-emerald-600 text-xs font-bold flex items-center gap-1"><CheckCircle2 size={14} /> {p.attended.date}</span>
+                                                                    )}
                                                                     {p.attended.self_registered && <span className="text-[10px] font-black uppercase text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded">{t('detail.selfRegistered')}</span>}
                                                                     {p.outside_target && <span className="text-[10px] font-black uppercase text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">{t('detail.outsideTarget')}</span>}
                                                                 </span>

@@ -6466,7 +6466,20 @@ const toYmd = (value) => {
 
 const TRAINING_PLAN_COLUMNS = `id, title, trainers_json, competency_type, branches_json, target_label, audience_json, schedule_note,
     DATE_FORMAT(period_start, '%Y-%m-%d') AS period_start, DATE_FORMAT(period_end, '%Y-%m-%d') AS period_end,
-    schedule_rules_json, monthly_targets_json, created_by, updated_by, created_at, updated_at`;
+    schedule_rules_json, monthly_targets_json, prior_completions_json, created_by, updated_by, created_at, updated_at`;
+
+// Employees HR marks as having done the training before the LMS recorded it (e.g. in 2025):
+// { [id_employee]: note } - the note ("2025") is shown as "Ikut sebelumnya (2025)".
+const normalizePriorCompletions = (value) => {
+    const out = {};
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [id, note] of Object.entries(value)) {
+            const key = String(id).trim();
+            if (key) out[key] = String(note ?? '').trim().slice(0, 50);
+        }
+    }
+    return out;
+};
 
 const mapTrainingPlanRow = (row) => {
     const scheduleRules = normalizeScheduleRules(parsePlanJson(row.schedule_rules_json, []));
@@ -6487,6 +6500,7 @@ const mapTrainingPlanRow = (row) => {
     period_start: row.period_start,
     period_end: row.period_end,
     schedule_rules: scheduleRules,
+    prior_completions: normalizePriorCompletions(parsePlanJson(row.prior_completions_json, {})),
     // Plans saved before schedule rules existed keep their stored numbers.
     monthly_targets: scheduleRules.length
         ? computeMonthlyTargets(scheduleRules, row.period_start, row.period_end)
@@ -6598,6 +6612,12 @@ const summarizeTrainingPlan = (plan, sessions, audience, todayYmd, branch) => {
         }
     }
 
+    // Attendance in a linked session wins; otherwise HR's "attended before" mark counts as done.
+    const prior = plan.prior_completions || {};
+    const attendanceOf = (id) => firstAttendance.get(id)
+        || (Object.prototype.hasOwnProperty.call(prior, id)
+            ? { date: null, session_id: null, session_title: null, self_registered: false, prior: true, prior_note: prior[id] }
+            : null);
     const target = branch ? audience.filter(e => e.branch_name === branch) : audience;
     const participants = target.map(e => ({
         id_employee: String(e.id_employee),
@@ -6607,9 +6627,10 @@ const summarizeTrainingPlan = (plan, sessions, audience, todayYmd, branch) => {
         organization_name: e.organization_name,
         job_position: e.job_position,
         join_date: e.join_date,
-        attended: firstAttendance.get(String(e.id_employee)) || null,
+        attended: attendanceOf(String(e.id_employee)),
     }));
     const completed = participants.filter(p => p.attended).length;
+    const completedPrior = participants.filter(p => p.attended?.prior).length;
 
     const byBranch = new Map();
     for (const p of participants) {
@@ -6644,6 +6665,7 @@ const summarizeTrainingPlan = (plan, sessions, audience, todayYmd, branch) => {
         session_achievement: totals.planned > 0 ? Math.round((totals.realized / totals.planned) * 1000) / 10 : null,
         target_participants: participants.length,
         completed_participants: completed,
+        completed_prior: completedPrior,
         outstanding_participants: participants.length - completed,
         participant_completion: participants.length > 0 ? Math.round((completed / participants.length) * 1000) / 10 : null,
         attendees_targeted: targetedAttendees,
@@ -6938,6 +6960,56 @@ app.get('/api/training-plans/:id/candidate-sessions', async (req, res) => {
 
 // Link / unlink sessions: { add: [meetingId], remove: [meetingId] }. A session already linked to a
 // different plan is moved to this one only when listed in add.
+// Mark employees as "attended before" (e.g. in 2025, before the LMS recorded it).
+// Body: { entries: ["NIK or full name", ...], note: "2025", remove: [id_employee] }.
+// Entries match an employee ID first, then an exact (case-insensitive) full name that is unique.
+app.put('/api/training-plans/:id/prior-completions', async (req, res) => {
+    try {
+        if (!requireHR(req, res)) return;
+        const plan = await getTrainingPlan(Number(req.params.id));
+        if (!plan) return res.status(404).json({ error: 'Training plan not found' });
+        const entries = cleanStringList(req.body?.entries).slice(0, 5000);
+        const note = String(req.body?.note ?? '').trim().slice(0, 50);
+        const remove = cleanStringList(req.body?.remove);
+
+        const prior = { ...plan.prior_completions };
+        remove.forEach(id => { delete prior[id]; });
+
+        const matched = [];
+        const notFound = [];
+        if (entries.length > 0) {
+            const rows = await query(
+                `SELECT id_employee, full_name FROM employees e WHERE e.deleted_at IS NULL
+                 AND (e.id_employee IN (?) OR LOWER(TRIM(e.full_name)) IN (?))`,
+                [entries, entries.map(v => v.toLowerCase())]
+            );
+            const byId = new Map(rows.map(r => [String(r.id_employee), r]));
+            const byName = new Map();
+            for (const r of rows) {
+                const key = String(r.full_name || '').trim().toLowerCase();
+                byName.set(key, byName.has(key) ? null : r); // null = ambiguous name
+            }
+            for (const entry of entries) {
+                const r = byId.get(entry) || byName.get(entry.toLowerCase());
+                if (r) { prior[String(r.id_employee)] = note; matched.push(String(r.id_employee)); }
+                else notFound.push(entry);
+            }
+        }
+        await query('UPDATE training_plans SET prior_completions_json = ? WHERE id = ?', [JSON.stringify(prior), plan.id]);
+
+        // Matched employees who are not in the plan's target don't change any number - say so.
+        const audience = await resolveTrainingPlanAudience(plan.audience, plan.period_start, plan.period_end, plan.branches);
+        const targetIds = new Set(audience.map(e => String(e.id_employee)));
+        const uniqueMatched = [...new Set(matched)];
+        res.json({
+            marked: uniqueMatched.length,
+            outside_target: uniqueMatched.filter(id => !targetIds.has(id)).length,
+            not_found: notFound,
+            removed: remove.length,
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.put('/api/training-plans/:id/sessions', async (req, res) => {
     try {
         if (!requireHR(req, res)) return;

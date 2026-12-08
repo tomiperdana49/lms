@@ -726,6 +726,7 @@ export const initDB = async () => {
                     schedule_rules_json TEXT,
                     monthly_targets_json TEXT,
                     excluded_sessions_json TEXT,
+                    prior_completions_json TEXT,
                     created_by VARCHAR(255),
                     updated_by VARCHAR(255),
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -756,6 +757,11 @@ export const initDB = async () => {
         try {
             await connection.query("ALTER TABLE training_plans ADD COLUMN branches_json TEXT NULL AFTER competency_type");
             console.log("Added branches_json column to training_plans.");
+        } catch (e) { /* Ignore if exists */ }
+        // Employees HR marked as having attended before the LMS recorded it: { id_employee: note }.
+        try {
+            await connection.query("ALTER TABLE training_plans ADD COLUMN prior_completions_json TEXT NULL");
+            console.log("Added prior_completions_json column to training_plans.");
         } catch (e) { /* Ignore if exists */ }
 
         // MIGRATION: When a meeting was closed / an external training request was Processed - the

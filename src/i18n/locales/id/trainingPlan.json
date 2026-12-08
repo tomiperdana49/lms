@@ -34,7 +34,8 @@
     "peopleLine": "{{targeted}} karyawan ditargetkan • {{done}} sudah ikut semua plan wajibnya",
     "outstandingPeople": "Karyawan Belum Lengkap",
     "peopleUnit": "orang",
-    "outstandingObligations": "masih punya training wajib yang belum diikuti • {{count}} kewajiban dari {{plans}} plan"
+    "outstandingObligations": "masih punya training wajib yang belum diikuti • {{count}} kewajiban dari {{plans}} plan",
+    "includesPrior": "termasuk {{count}} ikut sebelumnya"
   },
   "status": {
     "Done": "Selesai",
@@ -158,7 +159,21 @@
     "targeted": "Diundang",
     "outsideTarget": "Di luar target",
     "yes": "Ya",
-    "no": "Tidak"
+    "no": "Tidak",
+    "markPrior": "Ikut sebelumnya",
+    "prior": "Ikut sebelumnya",
+    "priorWithNote": "Ikut sebelumnya ({{note}})",
+    "priorTitle": "Tandai karyawan yang sudah ikut sebelumnya",
+    "priorHint": "Untuk peserta yang sudah ikut sebelum tercatat di LMS (mis. tahun lalu). Tempel NIK atau nama lengkap, satu per baris, atau unggah Excel. Mereka langsung terhitung sudah ikut.",
+    "priorPlaceholder": "0201507\n0200306\nNama Lengkap Karyawan",
+    "priorUpload": "Unggah Excel",
+    "priorNote": "Keterangan",
+    "priorPreview": "Label: {{label}}",
+    "priorSave": "Tandai",
+    "priorMarked": "{{count}} karyawan ditandai.",
+    "priorOutside": "{{count}} di antaranya tidak termasuk target plan ini.",
+    "priorNotFound": "{{count}} tidak ditemukan:",
+    "priorRemove": "Hapus tanda ikut sebelumnya"
   },
   "excel": {
     "no": "No",

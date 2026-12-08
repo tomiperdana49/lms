@@ -34,7 +34,8 @@
     "peopleLine": "{{targeted}} employees targeted • {{done}} attended every required plan",
     "outstandingPeople": "Employees Not Done",
     "peopleUnit": "people",
-    "outstandingObligations": "still have required training to attend • {{count}} obligations across {{plans}} plans"
+    "outstandingObligations": "still have required training to attend • {{count}} obligations across {{plans}} plans",
+    "includesPrior": "incl. {{count}} attended before"
   },
   "status": {
     "Done": "Done",
@@ -158,7 +159,21 @@
     "targeted": "Invited",
     "outsideTarget": "Outside target",
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "markPrior": "Attended before",
+    "prior": "Attended before",
+    "priorWithNote": "Attended before ({{note}})",
+    "priorTitle": "Mark employees who attended before",
+    "priorHint": "For participants who attended before the LMS recorded it (e.g. last year). Paste employee IDs or full names, one per line, or upload Excel. They count as attended right away.",
+    "priorPlaceholder": "0201507\n0200306\nEmployee Full Name",
+    "priorUpload": "Upload Excel",
+    "priorNote": "Note",
+    "priorPreview": "Label: {{label}}",
+    "priorSave": "Mark",
+    "priorMarked": "{{count}} employees marked.",
+    "priorOutside": "{{count}} of them are not in this plan's target.",
+    "priorNotFound": "{{count}} not found:",
+    "priorRemove": "Remove the attended-before mark"
   },
   "excel": {
     "no": "No",
