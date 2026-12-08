@@ -6387,7 +6387,10 @@ const TRAINING_PLAN_EMPLOYEE_COLUMNS = {
     branches: 'branch_name', organizations: 'organization_name', positions: 'job_position',
     job_levels: 'job_level', status_joins: 'status_join',
 };
-const ACTIVE_EMPLOYEE_SQL = `e.deleted_at IS NULL AND (e.active_status IS NULL OR e.active_status != 'Resign')`;
+// Only employees Nusawork marks Active count (Resign or no status = not counted), and never one
+// whose resign date has passed. Applies to rule targets and to employees HR adds by hand.
+const ACTIVE_EMPLOYEE_SQL = `e.deleted_at IS NULL AND e.active_status = 'Active'
+    AND (e.resign_date IS NULL OR e.resign_date = '' OR LEFT(e.resign_date, 10) > CURDATE())`;
 
 const parsePlanJson = (value, fallback) => {
     if (value === null || value === undefined || value === '') return fallback;
