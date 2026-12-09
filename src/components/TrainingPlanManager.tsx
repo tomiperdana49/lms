@@ -114,9 +114,10 @@ const branchLabel = (branches: string[] | undefined, t: (k: string) => string) =
 const pct = (v: number | null | undefined) => (v === null || v === undefined ? '-' : `${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`);
 const ymOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
 
-// First day of a 'YYYY-MM' month, built from parts (local time) - parsing "YYYY-MM-01T00:00:00"
-// is read as UTC by some browsers, which shows the previous month west of UTC.
-const monthDate = (ym: string) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1);
+// Label for a 'YYYY-MM' month. The date is mid-month in UTC and formatted in UTC, so the device's
+// time zone (or a wrong one set on the laptop) can never shift it into the previous month.
+const monthLabel = (ym: string, opts: Intl.DateTimeFormatOptions) =>
+    new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 15)).toLocaleString('id-ID', { ...opts, timeZone: 'UTC' });
 
 const monthsBetween = (start: string, end: string): string[] => {
     if (!/^\d{4}-\d{2}/.test(start) || !/^\d{4}-\d{2}/.test(end) || end < start) return [];
@@ -376,7 +377,7 @@ const PlanFormModal = ({ plan, employees, options, onClose, onSaved }: {
                             <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-12 gap-1.5">
                                 {months.map(ym => (
                                     <div key={ym} className="bg-indigo-50/60 rounded-xl p-2 text-center">
-                                        <span className="block text-[10px] font-black uppercase text-slate-400">{monthDate(ym).toLocaleString('id-ID', { month: 'short', year: '2-digit' })}</span>
+                                        <span className="block text-[10px] font-black uppercase text-slate-400">{monthLabel(ym, { month: 'short', year: '2-digit' })}</span>
                                         <span className="block text-base font-black text-indigo-700">{plannedByMonth[ym] || 0}</span>
                                     </div>
                                 ))}
@@ -849,7 +850,7 @@ const PlanDetailModal = ({ planId, onClose, onEdit, onChanged }: {
                                         <tbody>
                                             {Object.entries(detail.months).sort(([a], [b]) => a.localeCompare(b)).map(([ym, m]) => (
                                                 <tr key={ym} className="border-t border-slate-50">
-                                                    <td className="px-4 py-2.5 font-semibold text-slate-700">{monthDate(ym).toLocaleString('id-ID', { month: 'long', year: 'numeric' })}</td>
+                                                    <td className="px-4 py-2.5 font-semibold text-slate-700">{monthLabel(ym, { month: 'long', year: 'numeric' })}</td>
                                                     <td className="px-4 py-2.5 text-center">{m.planned}</td>
                                                     <td className="px-4 py-2.5 text-center font-bold">{m.realized}</td>
                                                     <td className="px-4 py-2.5 text-center text-sky-600">{m.scheduled || '-'}</td>
@@ -906,7 +907,7 @@ export default function TrainingPlanManager({ employees, ref }: { employees: Emp
     useEffect(() => { load(); }, [load]);
 
     const months = Array.from({ length: 12 }, (_, i) => ymOf(year, i + 1));
-    const monthLabels = months.map(ym => monthDate(ym).toLocaleString('id-ID', { month: 'short' }));
+    const monthLabels = months.map(ym => monthLabel(ym, { month: 'short' }));
     const q = search.trim().toLowerCase();
     const rows = (report?.plans || []).filter(p => !q || p.title.toLowerCase().includes(q) || p.trainers.some(tr => tr.toLowerCase().includes(q)));
 
