@@ -9471,6 +9471,7 @@ const runExternalCertificateReminders = async () => {
         `SELECT id, employee_id, employee_name, title, vendor, category, end_date
          FROM external_training_requests
          WHERE status IN ('Approved', 'Processed')
+           AND deleted_at IS NULL
            AND category IN (?)
            AND COALESCE(certificate_link, '') = ''
            AND end_date IS NOT NULL AND DATE(end_date) BETWEEN ? AND ?`,
