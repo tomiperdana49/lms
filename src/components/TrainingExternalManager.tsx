@@ -442,12 +442,14 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
         return [start, end];
     };
 
-    const filteredRequests = requests.filter(req => {
+    // `byDate` false skips the Year/Period check: the incentive total looks at every certificate whose
+    // monthly incentive runs in the period, including ones from trainings held in earlier years.
+    const matchesFilters = (req: TrainingRequest, byDate = true) => {
         const d = new Date(req.date);
         const [start, end] = getPeriodDates();
 
-        if (selectedYear !== 'All' && d.getFullYear() !== selectedYear) return false;
-        if (d < start || d > end) return false;
+        if (byDate && selectedYear !== 'All' && d.getFullYear() !== selectedYear) return false;
+        if (byDate && (d < start || d > end)) return false;
 
         const emp = employees.find(e =>
             (req.employee_id && e.id_employee === req.employee_id) ||
@@ -468,7 +470,8 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
             (req.title || '').toLowerCase().includes(lowerSearch) ||
             (req.vendor || '').toLowerCase().includes(lowerSearch)
         );
-    });
+    };
+    const filteredRequests = requests.filter(req => matchesFilters(req));
 
     const drilldownFiltered = filteredRequests.filter(req => {
         if (statusDrilldown === 'PENDING') return req.status.startsWith('PENDING');
@@ -769,13 +772,31 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
         }
     };
 
+    // Incentive paid in the selected period. A recurring certificate incentive is paid every month from
+    // the training's month until the certificate expires, so it counts once per month - only months
+    // that have already started and fall in the period. A one-time incentive counts in its own month.
+    const incentiveTotal = (r: TrainingRequest) => {
+        const reward = Number(r.incentiveReward) || 0;
+        if (!reward) return 0;
+        const [periodStart, periodEnd] = getPeriodDates();
+        if (r.incentivePaymentType !== 'Recurring') {
+            const d = new Date(r.date);
+            return d >= periodStart && d <= periodEnd ? reward : 0;
+        }
+        const monthIndex = (d: Date) => d.getFullYear() * 12 + d.getMonth();
+        const first = Math.max(monthIndex(new Date(r.date)), monthIndex(periodStart));
+        let last = Math.min(monthIndex(new Date()), monthIndex(periodEnd));
+        if (r.certificateExpiryDate) last = Math.min(last, monthIndex(new Date(r.certificateExpiryDate)));
+        return last >= first ? reward * (last - first + 1) : 0;
+    };
+
     // --- Statistics ---
     const stats = {
         totalBudget: filteredRequests.reduce((sum, r) => r.status === 'APPROVED' ? sum + (Number(r.cost) || 0) : sum, 0),
         pendingCount: filteredRequests.filter(r => r.status.startsWith('PENDING')).length,
         approvedCount: filteredRequests.filter(r => r.status === 'APPROVED').length,
         averageCost: filteredRequests.length ? filteredRequests.reduce((sum, r) => sum + (Number(r.cost) || 0), 0) / filteredRequests.length : 0,
-        totalIncentive: filteredRequests.reduce((sum, r) => r.status === 'APPROVED' ? sum + (Number(r.incentiveReward) || 0) : sum, 0)
+        totalIncentive: requests.reduce((sum, r) => r.status === 'APPROVED' && matchesFilters(r, false) ? sum + incentiveTotal(r) : sum, 0)
     };
 
     // Import already-processed external training records from an Excel file. Expects the detailed raw-data
