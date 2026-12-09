@@ -8420,8 +8420,9 @@ app.post('/api/external-training/bulk-import', async (req, res) => {
                 // Re-importing the same source file (accidental double-click, re-upload of an unmodified
                 // sheet, etc.) would otherwise insert duplicate rows every time — there's no unique
                 // constraint on the table. Treat the same employee + title + start date as "already imported".
+                // Deleted rows don't count, so HR can re-import a row they deleted.
                 const existing = await query(
-                    `SELECT id FROM external_training_requests WHERE employee_id = ? AND title = ? AND start_date <=> ? LIMIT 1`,
+                    `SELECT id FROM external_training_requests WHERE employee_id = ? AND title = ? AND start_date <=> ? AND deleted_at IS NULL LIMIT 1`,
                     [employee_id, title, toMysqlDatetime(start_date)]
                 );
                 if (existing.length > 0) {
