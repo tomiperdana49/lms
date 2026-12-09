@@ -8517,6 +8517,69 @@ app.get('/api/external-training/subordinates', async (req, res) => {
 // Must match ANNUAL_LEARNING_BUDGET in src/components/LearningReport.tsx - the one place this
 // per-person cap is already defined and shown to users (Dashboard, Employee Learning Report).
 const ANNUAL_LEARNING_BUDGET = 2000000;
+// Share of a team/division budget used at which leaders get a "nearly used up" alert.
+const LEARNING_BUDGET_ALERT_RATIO = 0.9;
+
+// Learning budget used by a group of employees this year (Jan 1 to today), counted the same way as the
+// HR Employee Learning Report: everyone who worked during the period is counted for cost, and each one
+// who isn't resigned or an intern adds ANNUAL_LEARNING_BUDGET to the budget.
+const summarizeLearningBudget = async (members, startDate, endDate) => {
+    const employed = members.filter(e => {
+        const joined = e.join_date ? String(e.join_date).slice(0, 10) : '';
+        const resigned = e.resign_date ? String(e.resign_date).slice(0, 10) : '';
+        return (!joined || joined <= endDate) && (!resigned || resigned >= startDate);
+    });
+    const costs = await runWithConcurrency(employed, 8, async (e) => {
+        const stats = await computeLearningStats({ email: e.email, employee_id: e.id_employee, startDate, endDate }).catch(() => null);
+        return stats ? (stats.biayaTraining + stats.biayaTrainingExternal + stats.biayaBuku) : 0;
+    });
+    const used = costs.reduce((sum, c) => sum + c, 0);
+    const budgetCount = employed.filter(e => e.active_status !== 'Resign' && !isInternStatus(e.status_join)).length;
+    const budget = budgetCount * ANNUAL_LEARNING_BUDGET;
+    const ratio = budget > 0 ? used / budget : (used > 0 ? Infinity : 0);
+    return {
+        members: employed.length,
+        budget_members: budgetCount,
+        budget,
+        used,
+        remaining: budget - used,
+        percent: Number.isFinite(ratio) ? Math.round(ratio * 1000) / 10 : null,
+        level: ratio >= 1 ? 'over' : ratio >= LEARNING_BUDGET_ALERT_RATIO ? 'warning' : 'ok'
+    };
+};
+
+// A leader's learning budget at two levels: their team (direct reports, as in the HR report's Leader
+// filter) and their division (organization). `team` is null for someone with no direct reports.
+// HR may look at another leader with ?employee_id=.
+app.get('/api/learning-budget/overview', async (req, res) => {
+    try {
+        const employeeId = (isHRRole(req.user?.role) && req.query.employee_id) ? String(req.query.employee_id) : req.user?.employee_id;
+        if (!employeeId) return res.status(400).json({ error: 'employee_id unknown' });
+        const [me] = await querySimAsset('SELECT id_employee, user_id, full_name, nickname, organization_name FROM employees WHERE id_employee = ? AND deleted_at IS NULL', [employeeId]);
+        if (!me) return res.status(404).json({ error: 'Employee not found' });
+
+        const today = formatWibDate(nowInWib());
+        const startDate = `${today.slice(0, 4)}-01-01`;
+        const columns = 'id_employee, email, full_name, user_id, id_report_to, id_report_to_value, organization_name, active_status, status_join, join_date, resign_date';
+
+        // Direct reports: the user_id link first, the leader's name for records without it (same as
+        // findReportToEmployee and the HR report). The top of the chart reports to themself - excluded.
+        const reports = (await querySimAsset(
+            `SELECT ${columns} FROM employees WHERE deleted_at IS NULL AND id_employee <> ?
+             AND (id_report_to_value = ? OR ((id_report_to_value IS NULL OR id_report_to_value = '') AND id_report_to IN (?)))`,
+            [me.id_employee, me.user_id || '___none___', [me.full_name, me.nickname].filter(Boolean)]
+        ));
+        const team = reports.length > 0 ? { leader_name: me.full_name, ...(await summarizeLearningBudget(reports, startDate, today)) } : null;
+
+        let division = null;
+        if (team && me.organization_name) {
+            const orgMembers = await querySimAsset(`SELECT ${columns} FROM employees WHERE deleted_at IS NULL AND organization_name = ?`, [me.organization_name]);
+            division = { name: me.organization_name, ...(await summarizeLearningBudget(orgMembers, startDate, today)) };
+        }
+
+        res.json({ period: { start: startDate, end: today }, alert_percent: LEARNING_BUDGET_ALERT_RATIO * 100, team, division });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
 
 // Leader approval of a pending request: records the approval and, when this request pushes the
 // requester over their personal budget, the notice their CC list sees. Shared by the leader's

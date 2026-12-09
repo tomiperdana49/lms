@@ -68,5 +68,18 @@
     },
     "you": "You",
     "empty": "No one is on the list yet this year - be the first!"
+  },
+  "teamBudget": {
+    "title": "Team & Division Learning Budget",
+    "period": "Year {{year}}, up to today",
+    "team": "My team",
+    "teamSub": "{{count}} direct reports",
+    "division": "{{name}} division",
+    "divisionSub": "{{count}} employees",
+    "remaining": "Remaining budget: {{amount}}",
+    "overBy": "Over budget by: {{amount}}",
+    "alertWarning": "{{name}}: {{percent}}% of the learning budget is used, {{amount}} left. Nearly at the limit.",
+    "alertOver": "{{name}}: the learning budget is used up, over by {{amount}}.",
+    "note": "Budget = Rp 2,000,000 per employee per year (resigned/intern employees get none). The alert shows once usage reaches {{percent}}%."
   }
 }

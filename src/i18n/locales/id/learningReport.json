@@ -8,6 +8,7 @@
   "totalHours": "Total Jam Belajar",
   "totalCost": "Total Biaya Belajar",
   "remainingBudget": "Sisa budget",
+  "budgetNearLimit": "⚠ Mendekati batas budget: {{percent}}% terpakai",
   "budgetExceeded": "Melebihi budget",
   "nusawork": {
     "syncButton": "Sync Nusawork",

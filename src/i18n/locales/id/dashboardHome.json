@@ -68,5 +68,18 @@
     },
     "you": "Kamu",
     "empty": "Belum ada yang masuk daftar tahun ini - jadilah yang pertama!"
+  },
+  "teamBudget": {
+    "title": "Budget Learning Tim & Divisi",
+    "period": "Tahun {{year}}, sampai hari ini",
+    "team": "Tim saya",
+    "teamSub": "{{count}} anggota tim langsung",
+    "division": "Divisi {{name}}",
+    "divisionSub": "{{count}} karyawan",
+    "remaining": "Sisa budget: {{amount}}",
+    "overBy": "Melebihi budget: {{amount}}",
+    "alertWarning": "{{name}}: budget learning sudah terpakai {{percent}}%, sisa {{amount}}. Mendekati batas maksimal.",
+    "alertOver": "{{name}}: budget learning sudah habis, melebihi {{amount}}.",
+    "note": "Budget = Rp 2.000.000 per karyawan per tahun (resign/internship tidak dapat budget). Peringatan muncul saat pemakaian mencapai {{percent}}%."
   }
 }

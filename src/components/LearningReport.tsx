@@ -6,6 +6,8 @@ import { API_BASE_URL } from '../config';
 
 // Flat annual learning budget granted to every employee (1 period = 1 calendar year).
 export const ANNUAL_LEARNING_BUDGET = 2000000;
+// Share of the budget (%) at which it's flagged as nearly used up - matches LEARNING_BUDGET_ALERT_RATIO on the server.
+export const LEARNING_BUDGET_ALERT_PERCENT = 90;
 
 interface LearningStatDetail {
     title: string;
@@ -481,6 +483,9 @@ export const LearningStatsSummaryCards = ({ stats, t, employeeCount = 1, noBudge
     const sections = buildSections(stats, t);
     const totalBudget = ANNUAL_LEARNING_BUDGET * Math.max(employeeCount, 0);
     const remainingBudget = totalBudget - stats.totalBiaya;
+    // Nearly used up: at least LEARNING_BUDGET_ALERT_PERCENT of the budget spent, but not over it.
+    const usedPercent = totalBudget > 0 ? (stats.totalBiaya / totalBudget) * 100 : 0;
+    const nearLimit = remainingBudget >= 0 && usedPercent >= LEARNING_BUDGET_ALERT_PERCENT;
 
     return (
         <>
@@ -507,7 +512,7 @@ export const LearningStatsSummaryCards = ({ stats, t, employeeCount = 1, noBudge
                             <>
                                 <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-3">
                                     <div
-                                        className={`h-full rounded-full ${remainingBudget >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                                        className={`h-full rounded-full ${remainingBudget < 0 ? 'bg-rose-500' : nearLimit ? 'bg-amber-500' : 'bg-emerald-500'}`}
                                         style={{ width: `${Math.min((stats.totalBiaya / totalBudget) * 100, 100)}%` }}
                                     />
                                 </div>
@@ -516,6 +521,11 @@ export const LearningStatsSummaryCards = ({ stats, t, employeeCount = 1, noBudge
                                         ? `${t('remainingBudget')}: Rp ${remainingBudget.toLocaleString('id-ID')}`
                                         : `${t('budgetExceeded')}: Rp ${Math.abs(remainingBudget).toLocaleString('id-ID')}`}
                                 </p>
+                                {nearLimit && (
+                                    <p className="text-xs font-bold mt-1 text-amber-600">
+                                        {t('budgetNearLimit', { percent: usedPercent.toLocaleString('id-ID', { maximumFractionDigits: 1 }) })}
+                                    </p>
+                                )}
                                 {noBudgetCount > 0 && (
                                     <p className="text-[11px] text-slate-400 mt-1">{t('budgetExcludedNote')}</p>
                                 )}

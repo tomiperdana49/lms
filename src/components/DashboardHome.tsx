@@ -5,6 +5,7 @@ import type { Page, Meeting } from '../types';
 import { API_BASE_URL } from '../config';
 import { ANNUAL_LEARNING_BUDGET } from './LearningReport';
 import TopLearners from './TopLearners';
+import TeamBudgetCard from './TeamBudgetCard';
 
 interface LearningStatDetail {
     title: string;
@@ -240,6 +241,9 @@ const DashboardHome = ({ onNavigate, userEmail, userName, userEmployeeId, isInte
                     t={t}
                 />
             )}
+
+            {/* Leaders only: team and division learning budget, with an alert near the limit */}
+            <TeamBudgetCard />
 
             {/* Top learners and upcoming training side by side on wide screens, stacked on phones */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">

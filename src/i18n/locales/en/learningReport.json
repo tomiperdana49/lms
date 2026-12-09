@@ -8,6 +8,7 @@
   "totalHours": "Total Learning Hours",
   "totalCost": "Total Learning Cost",
   "remainingBudget": "Remaining budget",
+  "budgetNearLimit": "⚠ Nearly at the budget limit: {{percent}}% used",
   "budgetExceeded": "Over budget",
   "nusawork": {
     "syncButton": "Sync Nusawork",
