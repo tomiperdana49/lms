@@ -467,16 +467,32 @@ export default function IDPPage({ currentUser }: IDPPageProps) {
     };
 
     const [reviewModalOpen, setReviewModalOpen] = useState(false);
-    const [reviewDate, setReviewDate] = useState(new Date().toISOString().split('T')[0]);
+    // A review is dated within the current month, up to today (local date, not UTC).
+    const reviewDateBounds = () => {
+        const d = new Date();
+        const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        return { min: `${ym}-01`, max: `${ym}-${String(d.getDate()).padStart(2, '0')}` };
+    };
+    const [reviewDate, setReviewDate] = useState(() => reviewDateBounds().max);
     const [reviewNote, setReviewNote] = useState('');
 
     const submitReview = async () => {
         if (!teamDetailId || !reviewNote.trim()) return;
+        const { min, max } = reviewDateBounds();
+        if (!reviewDate || reviewDate < min || reviewDate > max) {
+            setNotification({ show: true, type: 'error', message: t('notifications.reviewDateRange') });
+            return;
+        }
         try {
-            await fetch(`${API_BASE_URL}/api/idp/${teamDetailId}/review`, {
+            const res = await fetch(`${API_BASE_URL}/api/idp/${teamDetailId}/review`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ review_date: reviewDate, supervisor_note: reviewNote, reviewed_by: currentUser?.name })
             });
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                setNotification({ show: true, type: 'error', message: body.error || t('notifications.reviewDateRange') });
+                return;
+            }
             setNotification({ show: true, type: 'success', message: t('notifications.reviewSuccess') });
             setReviewModalOpen(false);
             setReviewNote('');
@@ -833,7 +849,7 @@ export default function IDPPage({ currentUser }: IDPPageProps) {
 
                                     {plan.status === 'Approved' ? (
                                         <div className="flex flex-wrap items-center gap-3">
-                                            <button onClick={() => { setReviewDate(new Date().toISOString().split('T')[0]); setReviewNote(''); setReviewModalOpen(true); }} className="flex items-center gap-1.5 px-4 py-2 bg-indigo-50 text-indigo-600 rounded-xl text-xs font-bold hover:bg-indigo-100 transition-colors">
+                                            <button onClick={() => { setReviewDate(reviewDateBounds().max); setReviewNote(''); setReviewModalOpen(true); }} className="flex items-center gap-1.5 px-4 py-2 bg-indigo-50 text-indigo-600 rounded-xl text-xs font-bold hover:bg-indigo-100 transition-colors">
                                                 <MessageSquare size={14} /> {t('team.addReview')}
                                             </button>
                                         </div>
@@ -865,7 +881,8 @@ export default function IDPPage({ currentUser }: IDPPageProps) {
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
                         <h3 className="text-xl font-bold text-slate-800 mb-4">{t('team.addReviewModalTitle')}</h3>
                         <label className="block text-sm font-semibold text-gray-700 mb-1">{t('team.reviewDate')}</label>
-                        <input type="date" value={reviewDate} onChange={e => setReviewDate(e.target.value)} className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:border-indigo-500 outline-none mb-4" />
+                        <input type="date" value={reviewDate} min={reviewDateBounds().min} max={reviewDateBounds().max} onChange={e => setReviewDate(e.target.value)} className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:border-indigo-500 outline-none mb-1" />
+                        <p className="text-xs text-slate-400 mb-4">{t('team.reviewDateHint')}</p>
                         <label className="block text-sm font-semibold text-gray-700 mb-1">{t('team.reviewNote')}</label>
                         <textarea
                             className="w-full border border-slate-300 rounded-xl p-3 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-none"

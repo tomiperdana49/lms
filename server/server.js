@@ -9805,6 +9805,13 @@ app.post('/api/idp/:id/review', async (req, res) => {
         if (!review_date || !supervisor_note) {
             return res.status(400).json({ error: 'review_date and supervisor_note are required' });
         }
+        // Only a date in the current month, up to today. Bounds span Indonesia's zones (WIB..WIT),
+        // so a supervisor in Bali or Papua near midnight isn't rejected.
+        const firstOfMonth = `${new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 7)}-01`;
+        const latest = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(review_date) || review_date < firstOfMonth || review_date > latest) {
+            return res.status(400).json({ error: 'Tanggal review harus di bulan ini dan tidak boleh melewati hari ini.' });
+        }
         if (await isArchivedIdp(id)) return res.status(403).json({ error: IDP_ARCHIVED_ERROR });
         const result = await query(
             'INSERT INTO idp_reviews (idp_id, review_date, supervisor_note, reviewed_by) VALUES (?, ?, ?, ?)',

@@ -76,6 +76,7 @@
     "confirmReject": "Confirm Reject",
     "addReviewModalTitle": "Add 1-on-1 Review",
     "reviewDate": "Review Date",
+    "reviewDateHint": "Only dates in the current month, up to today.",
     "reviewNote": "Is the IDP relevant and on track?",
     "reviewNotePlaceholder": "Review notes, whether the action plan was carried out on the target time...",
     "saveReview": "Save Review"
@@ -107,7 +108,8 @@
       "emptyValue": "\"{{label}}\" is empty",
       "invalidYear": "\"{{label}}\" must be a year, e.g. 2026"
     },
-    "importBackfillFailed": "The form was filled in, but the IDP history couldn't be saved:\n{{message}}"
+    "importBackfillFailed": "The form was filled in, but the IDP history couldn't be saved:\n{{message}}",
+    "reviewDateRange": "The review date must be in the current month and not after today."
   },
   "admin": {
     "title": "Individual Development Plan",

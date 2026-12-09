@@ -76,6 +76,7 @@
     "confirmReject": "Konfirmasi Tolak",
     "addReviewModalTitle": "Tambah Evaluasi 1-on-1",
     "reviewDate": "Tanggal Review",
+    "reviewDateHint": "Hanya tanggal di bulan ini, sampai hari ini.",
     "reviewNote": "Apakah IDP relevan dan berjalan?",
     "reviewNotePlaceholder": "Catatan evaluasi, apakah rencana aksi terlaksana sesuai target waktu...",
     "saveReview": "Simpan Evaluasi"
@@ -107,7 +108,8 @@
       "emptyValue": "\"{{label}}\" masih kosong",
       "invalidYear": "\"{{label}}\" harus berisi tahun, contoh: 2026"
     },
-    "importBackfillFailed": "Data sudah diisi ke form, tapi tidak bisa disimpan ke riwayat IDP:\n{{message}}"
+    "importBackfillFailed": "Data sudah diisi ke form, tapi tidak bisa disimpan ke riwayat IDP:\n{{message}}",
+    "reviewDateRange": "Tanggal review harus di bulan ini dan tidak boleh melewati hari ini."
   },
   "admin": {
     "title": "Rencana Pengembangan Individu",
