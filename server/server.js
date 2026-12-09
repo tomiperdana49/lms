@@ -69,6 +69,69 @@ const sendMeetingInvite = async (meeting, recipients) => {
         console.error('Error sending email:', error);
     }
 };
+
+// --- LMS NOTIFICATION EMAILS ---
+// The bell notifications that have no Nusawork task are also emailed, once, when the event happens.
+// On as soon as SMTP_HOST, SMTP_USER and SMTP_PASS are set in .env; FITUR_EMAIL_NOTIFIKASI=false
+// turns it off without removing them. Sending never blocks or fails the request that triggered it.
+const isEmailNotificationEnabled = () =>
+    !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
+    && String(process.env.FITUR_EMAIL_NOTIFIKASI || '').toLowerCase() !== 'false';
+
+const notificationEmailHtml = ({ title, message, url }) => `
+<div style="background:#f1f5f9;padding:24px;font-family:Arial,Helvetica,sans-serif;color:#1e293b;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+    <div style="background:#4338ca;color:#ffffff;padding:16px 24px;font-weight:bold;font-size:16px;">LMS NUSA</div>
+    <div style="padding:24px;">
+      <h2 style="margin:0 0 12px;font-size:18px;color:#1e293b;">${escapeHtml(title || '')}</h2>
+      <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#475569;">${escapeHtml(message || '')}</p>
+      ${url ? `<a href="${escapeHtml(url)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:10px;font-weight:bold;font-size:14px;">Buka LMS</a>` : ''}
+    </div>
+    <div style="padding:12px 24px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">Email otomatis dari LMS NUSA - mohon tidak membalas email ini.</div>
+  </div>
+</div>`;
+
+// Emails one notification to employees (by id_employee), every HR user (toHR) and/or plain addresses.
+// `path` is the LMS page to open, e.g. '/idp'. Each recipient gets their own email.
+const sendNotificationEmail = ({ kind, employeeIds = [], toHR = false, emails = [], title, message, path: pagePath }) => {
+    if (!isEmailNotificationEnabled()) return;
+    (async () => {
+        const addresses = new Set(emails.filter(Boolean).map(e => String(e).trim().toLowerCase()));
+        const ids = [...new Set(employeeIds.filter(Boolean).map(String))];
+        if (ids.length > 0) {
+            const rows = await querySimAsset('SELECT id_employee, email FROM employees WHERE id_employee IN (?) AND deleted_at IS NULL', [ids]).catch(() => []);
+            const found = new Set();
+            for (const r of rows) if (r.email) { addresses.add(String(r.email).trim().toLowerCase()); found.add(String(r.id_employee)); }
+            const missing = ids.filter(id => !found.has(id));
+            if (missing.length > 0) {
+                for (const r of await query('SELECT email FROM users WHERE employee_id IN (?)', [missing]).catch(() => [])) {
+                    if (r.email) addresses.add(String(r.email).trim().toLowerCase());
+                }
+            }
+        }
+        if (toHR) {
+            for (const r of await query("SELECT email FROM users WHERE role = 'HR'").catch(() => [])) {
+                if (r.email) addresses.add(String(r.email).trim().toLowerCase());
+            }
+        }
+        if (addresses.size === 0) return;
+
+        const base = (process.env.APP_BASE_URL || '').replace(/\/+$/, '');
+        const url = base ? `${base}${pagePath || '/dashboard'}` : null;
+        const subject = `[LMS] ${title}`.slice(0, 250);
+        const from = process.env.SMTP_FROM || `"LMS NUSA" <${process.env.SMTP_USER}>`;
+        for (const to of addresses) {
+            try {
+                await transporter.sendMail({ from, to, subject, text: `${title}\n\n${message}${url ? `\n\nBuka LMS: ${url}` : ''}`, html: notificationEmailHtml({ title, message, url }) });
+                await query('INSERT INTO email_notification_logs (kind, recipient_email, subject, status) VALUES (?, ?, ?, ?)', [kind, to, subject, 'SENT']).catch(() => {});
+            } catch (err) {
+                console.error(`[EMAIL NOTIF] ${kind} to ${to} failed:`, err.message);
+                await query('INSERT INTO email_notification_logs (kind, recipient_email, subject, status, error_message) VALUES (?, ?, ?, ?, ?)', [kind, to, subject, 'FAILED', err.message]).catch(() => {});
+            }
+        }
+    })().catch(err => console.error(`[EMAIL NOTIF] ${kind} failed:`, err.message));
+};
+
 const UPLOADS_DIR = path.join(__dirname, '../uploads');
 
 // Ensure Uploads Directory Exists
@@ -5400,6 +5463,20 @@ app.post('/api/logs', async (req, res) => {
     }
 });
 
+// Emails the reader when HR approves, rejects or cancels their book (same text as the bell notification).
+const emailReadingLogStatus = async (id) => {
+    const [log] = await query('SELECT employee_id, title, hr_approval_status, status, rejection_reason FROM reading_logs WHERE id = ?', [id]);
+    if (!log?.employee_id) return;
+    const status = log.hr_approval_status === 'Cancelled' || log.status === 'Cancelled' ? 'Cancelled' : log.hr_approval_status;
+    const reason = log.rejection_reason;
+    const label = status === 'Approved' ? 'disetujui oleh HRD'
+        : status === 'Rejected' ? (reason ? `ditolak oleh HRD dengan alasan: "${reason}"` : 'ditolak oleh HRD')
+        : status === 'Cancelled' ? (reason ? `dibatalkan/dihapus dengan alasan: "${reason}"` : 'dibatalkan/dihapus')
+        : null;
+    if (!label) return;
+    sendNotificationEmail({ kind: 'reading_log_status', employeeIds: [log.employee_id], title: `Status Buku: ${status}`, message: `Buku "${log.title}" Anda telah ${label}.`, path: '/reading-log' });
+};
+
 app.patch('/api/logs/:id/cancel', async (req, res) => {
     try {
         const { reason, cancelledBy } = req.body;
@@ -5416,6 +5493,7 @@ app.patch('/api/logs/:id/cancel', async (req, res) => {
         console.log(`[CANCEL] Update result:`, result);
         reconcileReadingLogNusawork(req.params.id);
         res.json({ success: true });
+        if (result.affectedRows > 0) emailReadingLogStatus(req.params.id).catch(() => {});
     } catch (err) {
         console.error("[CANCEL LOG ERROR]", err);
         res.status(500).json({ error: err.message });
@@ -5499,6 +5577,10 @@ app.put('/api/logs/:id', async (req, res) => {
 
         const fields = Object.keys(dbUpdates).map(k => `${k} = ?`).join(', ');
         const values = Object.values(dbUpdates);
+        // HR's decision is emailed only when the status actually changes to one of these.
+        const decided = ['Approved', 'Rejected', 'Cancelled'].includes(updates.hrApprovalStatus)
+            ? (await query('SELECT hr_approval_status FROM reading_logs WHERE id = ?', [id]))[0]?.hr_approval_status !== updates.hrApprovalStatus
+            : false;
 
         console.log(`[API] Updating Reading Log ${id}:`, dbUpdates);
 
@@ -5513,6 +5595,7 @@ app.put('/api/logs/:id', async (req, res) => {
         }
 
         res.json({ ...mapReadingLogRow(updatedLogs[0]), nusaworkSync });
+        if (decided) emailReadingLogStatus(id).catch(() => {});
     } catch (err) {
         console.error(`[API ERROR] Update Reading Log ${req.params.id} Failed:`, err);
         res.status(500).json({ error: err.message });
@@ -5882,6 +5965,7 @@ app.post('/api/meetings/:id/join-requests', async (req, res) => {
             );
         }
         res.json({ success: true, status: 'Pending' });
+        sendNotificationEmail({ kind: 'join_request_new', toHR: true, title: 'Permintaan Ikut Training Baru', message: `${req.user.name || employeeId} minta ikut training "${meeting.title}".`, path: '/admin/meetings' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -5895,6 +5979,7 @@ app.post('/api/meeting-join-requests/:id/decision', async (req, res) => {
 
     const connection = await pool.getConnection();
     let invite = null;
+    let decided = null; // the request, once decided - for the notification email after responding
     try {
         await connection.beginTransaction();
         const [[request]] = await connection.query('SELECT * FROM meeting_join_requests WHERE id = ? FOR UPDATE', [req.params.id]);
@@ -5922,6 +6007,7 @@ app.post('/api/meeting-join-requests/:id/decision', async (req, res) => {
             if (request.employee_email) invite = { meeting: { ...meeting, description: meeting.agenda }, email: request.employee_email };
         }
         await connection.commit();
+        decided = request;
         res.json({ success: true });
     } catch (err) {
         await connection.rollback().catch(() => { });
@@ -5932,6 +6018,21 @@ app.post('/api/meeting-join-requests/:id/decision', async (req, res) => {
 
     // Same invitation email HR's own invite sends; best-effort, after responding.
     if (invite) sendMeetingInvite(invite.meeting, [invite.email]).catch(e => console.error('[JOIN REQUEST] Invite email failed:', e.message));
+    // The decision as a notification email - an approval that already sent the invitation above needs no second email.
+    if (decided && !(action === 'approve' && invite)) {
+        const [m] = await query('SELECT title FROM meetings WHERE id = ?', [decided.meeting_id]).catch(() => []);
+        const title = m?.title || '-';
+        sendNotificationEmail({
+            kind: 'join_request_decision',
+            employeeIds: [decided.employee_id],
+            emails: [decided.employee_email],
+            title: action === 'approve' ? 'Permintaan Ikut Training Disetujui' : 'Permintaan Ikut Training Ditolak',
+            message: action === 'approve'
+                ? `HR menyetujui permintaan Anda - Anda sekarang peserta "${title}".`
+                : (reason ? `HR menolak permintaan Anda untuk ikut "${title}": ${reason}` : `HR menolak permintaan Anda untuk ikut "${title}".`),
+            path: '/training/internal'
+        });
+    }
 });
 
 app.post('/api/meetings', async (req, res) => {
@@ -6321,6 +6422,10 @@ app.put('/api/meetings/:id', async (req, res) => {
                 previous: previousSync,
                 current: currentSync
             });
+            // Newly marked Paid: the host's incentive is paid out.
+            if (!previousSync.isPaid && currentSync.isPaid && r.employee_id) {
+                sendNotificationEmail({ kind: 'internal_training_paid', employeeIds: [r.employee_id], title: 'Training Internal: Disetujui', message: `Insentif Anda untuk menjadi host training "${r.title}" telah disetujui dan dibayarkan oleh HR.`, path: '/training/internal' });
+            }
         }
 
         res.json({
@@ -6355,7 +6460,11 @@ app.delete('/api/meetings/:id', async (req, res) => {
         await query('DELETE FROM nusawork_training_notes WHERE meeting_id = ?', [meetingId]);
         // Soft delete: keep the row (hidden from every listing via deleted_at IS NULL filters)
         // so the host can still be notified about the removal.
+        const [deletedMeeting] = await query('SELECT title, employee_id, deleted_at FROM meetings WHERE id = ?', [meetingId]);
         await query('UPDATE meetings SET deleted_at = ? WHERE id = ?', [new Date(), meetingId]);
+        if (deletedMeeting && !deletedMeeting.deleted_at && deletedMeeting.employee_id && String(deletedMeeting.employee_id) !== String(req.user?.employee_id)) {
+            sendNotificationEmail({ kind: 'internal_training_deleted', employeeIds: [deletedMeeting.employee_id], title: 'Training Internal Dihapus', message: `Sesi training "${deletedMeeting.title}" Anda telah dihapus oleh HR.`, path: '/training/internal' });
+        }
 
         if (trainingNoteRows.length > 0) {
             console.log(`[NUSAWORK TRAINING SYNC] Meeting ${meetingId} deleted - removing ${trainingNoteRows.length} note(s) from Nusawork.`);
@@ -7508,6 +7617,10 @@ app.post('/api/post-training-evaluations/:id/respond', async (req, res) => {
         }
 
         const now = new Date();
+        const [alreadySubmitted] = await query(
+            'SELECT id FROM post_training_evaluation_responses WHERE form_id = ? AND external_training_request_id = ? AND evaluatee_employee_id = ?',
+            [id, external_training_request_id, evaluatee_employee_id]
+        );
         // Unique on (form_id, external_training_request_id, evaluatee_employee_id) - a reused
         // template evaluated for the same person across two requests must not collapse into one response.
         await query(
@@ -7519,6 +7632,14 @@ app.post('/api/post-training-evaluations/:id/respond', async (req, res) => {
 
         res.json({ success: true });
         closeNusaworkTasksAfter('pte');
+        // First submission only: the employee hears their leader finished the evaluation.
+        if (!alreadySubmitted) {
+            query('SELECT title FROM external_training_requests WHERE id = ?', [external_training_request_id]).then(([t]) => sendNotificationEmail({
+                kind: 'pte_completed', employeeIds: [evaluatee_employee_id], title: 'Post Training Evaluation Selesai',
+                message: `Atasan Anda telah menyelesaikan Post Training Evaluation untuk "${t?.title || '-'}".`,
+                path: '/training/pte-mine'
+            })).catch(() => {});
+        }
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -8625,6 +8746,19 @@ const approveExternalTrainingRequest = async ({ id, approvedBy, approvalNote }) 
 };
 
 // 4. Leader approves/rejects
+// Emails the employee their request's new status - leader approved/rejected, or processed by HR
+// (same text as the bell notification).
+const emailExternalTrainingStatus = async (id) => {
+    const [r] = await query('SELECT employee_id, title, status, rejection_reason FROM external_training_requests WHERE id = ?', [id]);
+    if (!r?.employee_id) return;
+    const label = r.status === 'Approved' ? 'disetujui oleh atasan Anda'
+        : r.status === 'Rejected' ? (r.rejection_reason ? `ditolak oleh atasan Anda dengan alasan: "${r.rejection_reason}"` : 'ditolak oleh atasan Anda')
+        : r.status === 'Processed' ? 'disetujui dan diproses oleh HR'
+        : null;
+    if (!label) return;
+    sendNotificationEmail({ kind: 'external_training_status', employeeIds: [r.employee_id], title: `Training Eksternal: ${r.status}`, message: `Pengajuan training eksternal "${r.title}" Anda telah ${label}.`, path: '/training/external' });
+};
+
 app.post('/api/external-training/approve', async (req, res) => {
     try {
         const { id, status, approved_by, rejection_reason, approval_note } = req.body; // status should be 'Approved' or 'Rejected'
@@ -8637,6 +8771,7 @@ app.post('/api/external-training/approve', async (req, res) => {
             await query("UPDATE external_training_requests SET status = ?, approved_by = ?, rejection_reason = ? WHERE id = ? AND status = 'Pending'", [status, approved_by, rejection_reason || null, id]);
             res.json({ success: true });
             closeNusaworkTasksAfter('external_training_request');
+            emailExternalTrainingStatus(id).catch(() => {});
             return;
         }
         if (status === 'Approved' && !(approval_note && approval_note.trim())) {
@@ -8649,6 +8784,11 @@ app.post('/api/external-training/approve', async (req, res) => {
 
         res.json({ success: true, exceedsPersonalBudget });
         closeNusaworkTasksAfter('external_training_request');
+        emailExternalTrainingStatus(id).catch(() => {});
+        // The CC list's "over budget" notice (no Nusawork task for it).
+        if (budgetNoticeMessage && Array.isArray(trainingRequest.cc_employee_ids) && trainingRequest.cc_employee_ids.length > 0) {
+            sendNotificationEmail({ kind: 'external_training_cc_budget', employeeIds: trainingRequest.cc_employee_ids, title: 'Training Eksternal Melebihi Budget', message: budgetNoticeMessage, path: '/dashboard' });
+        }
 
         // Best-effort, after responding - an IS5 outage must never fail or slow down the approval.
         if (status === 'Approved') {
@@ -8777,6 +8917,7 @@ app.post('/api/external-training/hr-process', async (req, res) => {
         // datetime-local inputs send "YYYY-MM-DDTHH:MM"; MySQL DATETIME literals need a space instead of "T"
         const toMysqlDatetime = (v) => v ? v.replace('T', ' ') : null;
 
+        const [beforeProcess] = await query('SELECT status FROM external_training_requests WHERE id = ?', [id]);
         // processed_at starts the leader's 30-day Post Training Evaluation window (runPteReminders).
         let sql = `UPDATE external_training_requests SET status = 'Processed', processed_at = COALESCE(processed_at, NOW()), travel_flight_cost = ?, accommodation_cost = ?, miscellaneous_cost = ?, payment_method = ?, hr_name = ?`;
         let params = [travel_flight_cost || 0, accommodation_cost || 0, miscellaneous_cost || 0, payment_method, hr_name || null];
@@ -8871,6 +9012,7 @@ app.post('/api/external-training/hr-process', async (req, res) => {
 
         res.json({ success: true });
         closeNusaworkTasksAfter('external_training_approved', 'external_certificate_check');
+        if (beforeProcess && beforeProcess.status !== 'Processed') emailExternalTrainingStatus(id).catch(() => {});
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9808,6 +9950,8 @@ app.put('/api/idp/:id', async (req, res) => {
 });
 
 // 6. Employee submits a Draft/Rejected plan for supervisor approval.
+const idpPlanForEmail = async (id) => (await query('SELECT employee_id, employee_name, period_year, status, rejection_reason, hr_note FROM idp_plans WHERE id = ?', [id]))[0] || null;
+
 app.post('/api/idp/:id/submit', async (req, res) => {
     try {
         const { id } = req.params;
@@ -9827,6 +9971,11 @@ app.post('/api/idp/:id/submit', async (req, res) => {
         await query("UPDATE idp_plans SET status = 'Pending', created_by_date = COALESCE(created_by_date, CURDATE()) WHERE id = ?", [id]);
         res.json({ success: true });
         closeNusaworkTasksAfter('idp_new_employee', 'idp_staff_empty');
+        idpPlanForEmail(id).then(p => p && sendNotificationEmail({
+            kind: 'idp_submitted', toHR: true, title: 'Pengajuan IDP Baru',
+            message: `${p.employee_name || p.employee_id} mengajukan IDP (Individual Development Plan) untuk tahun ${p.period_year}, menunggu persetujuan Anda.`,
+            path: '/admin/idp'
+        })).catch(() => {});
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9840,6 +9989,7 @@ app.post('/api/idp/:id/approve', async (req, res) => {
             return res.status(400).json({ error: "status must be 'Approved' or 'Rejected'" });
         }
         if (await isArchivedIdp(id)) return res.status(403).json({ error: IDP_ARCHIVED_ERROR });
+        const before = await idpPlanForEmail(id);
         if (status === 'Rejected') {
             await query('UPDATE idp_plans SET status = ?, rejection_reason = ? WHERE id = ?', [status, rejection_reason || null, id]);
         } else {
@@ -9847,6 +9997,11 @@ app.post('/api/idp/:id/approve', async (req, res) => {
         }
         res.json({ success: true });
         closeNusaworkTasksAfter('idp_import', 'idp_review');
+        if (before && before.status !== status) {
+            const label = status === 'Approved' ? 'disetujui oleh HR'
+                : (rejection_reason ? `ditolak oleh HR dengan alasan: "${rejection_reason}"` : 'ditolak oleh HR');
+            sendNotificationEmail({ kind: 'idp_status', employeeIds: [before.employee_id], title: `IDP: ${status}`, message: `IDP (Individual Development Plan) Anda untuk tahun ${before.period_year} telah ${label}.`, path: '/idp' });
+        }
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9857,8 +10012,13 @@ app.post('/api/idp/:id/hr-note', async (req, res) => {
         const { id } = req.params;
         const { hr_note, hr_note_by } = req.body;
         if (await isArchivedIdp(id)) return res.status(403).json({ error: IDP_ARCHIVED_ERROR });
+        const before = await idpPlanForEmail(id);
         await query('UPDATE idp_plans SET hr_note = ?, hr_note_by = ? WHERE id = ?', [hr_note || null, hr_note_by || null, id]);
         res.json({ success: true });
+        // A new or changed note (not a cleared one).
+        if (before && hr_note && String(hr_note).trim() && hr_note !== before.hr_note) {
+            sendNotificationEmail({ kind: 'idp_hr_note', employeeIds: [before.employee_id], title: 'IDP: Catatan Baru dari HR', message: `HR meninggalkan catatan pada IDP Anda untuk tahun ${before.period_year}.`, path: '/idp' });
+        }
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9884,6 +10044,11 @@ app.post('/api/idp/:id/review', async (req, res) => {
         );
         res.json({ success: true, id: result.insertId });
         closeNusaworkTasksAfter('idp_review');
+        idpPlanForEmail(id).then(p => p && sendNotificationEmail({
+            kind: 'idp_review_added', employeeIds: [p.employee_id], title: 'IDP: Evaluasi Baru',
+            message: `${reviewed_by || 'Atasan Anda'} menambahkan evaluasi baru pada IDP Anda untuk tahun ${p.period_year}.`,
+            path: '/idp'
+        })).catch(() => {});
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -10066,7 +10231,7 @@ app.put('/api/incentives/:id', async (req, res) => {
 
         // --- Robus ID Sync ---
         // If we don't have an employee_id in the record, try to find it from the users table by name
-        const currentRes = await query('SELECT employee_name, employee_id FROM incentives WHERE id = ?', [id]);
+        const currentRes = await query('SELECT employee_name, employee_id, status, course_name FROM incentives WHERE id = ?', [id]);
         const current = currentRes[0];
         if (current && !current.employee_id) {
             const userRows = await query('SELECT employee_id FROM users WHERE name = ?', [current.employee_name]);
@@ -10096,6 +10261,12 @@ app.put('/api/incentives/:id', async (req, res) => {
             approved_date: 'approvedDate'
         };
         res.json(mapObject(updated[0], mapping));
+        // HR approved, paid out or cancelled the incentive - a real status change only.
+        const inc = updated[0];
+        if (inc?.employee_id && current && current.status !== inc.status && ['Active', 'Paid', 'Canceled'].includes(inc.status)) {
+            const label = inc.status === 'Active' ? 'disetujui' : inc.status === 'Paid' ? 'dibayarkan' : 'dibatalkan';
+            sendNotificationEmail({ kind: 'incentive_status', employeeIds: [inc.employee_id], title: `Insentif ${inc.status}`, message: `Insentif Anda untuk "${inc.course_name}" telah ${label}.`, path: '/incentives' });
+        }
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -10177,7 +10348,25 @@ const createChangeRequest = async ({ requesterId, position, action, competencyTy
         ]
     );
     const rows = await query('SELECT * FROM competency_change_requests WHERE id = ?', [result.insertId]);
+    sendNotificationEmail({
+        kind: 'competency_change_submitted', toHR: true, title: 'Ada Pengajuan Perubahan Kompetensi',
+        message: `Seorang leader mengajukan perubahan untuk "${competencyName}" (${position}), menunggu peninjauan Anda.`,
+        path: '/admin/competency-approvals'
+    });
     return mapChangeRequest(rows[0]);
+};
+
+// Emails the leader HR's decision on their competency change request.
+const emailCompetencyChangeDecision = (row) => {
+    if (!row?.requester_id) return;
+    const approved = row.status === 'APPROVED';
+    const label = approved ? 'disetujui' : (row.rejection_reason ? `ditolak dengan alasan: "${row.rejection_reason}"` : 'ditolak');
+    sendNotificationEmail({
+        kind: 'competency_change_decision', employeeIds: [row.requester_id],
+        title: `Pengajuan Kompetensi ${approved ? 'Disetujui' : 'Ditolak'}`,
+        message: `Perubahan yang Anda ajukan untuk "${row.competency_name}" telah ${label}.`,
+        path: '/competency-team'
+    });
 };
 
 const mapCompetencyTemplate = (row) => ({
@@ -10411,6 +10600,7 @@ app.put('/api/competency-change-requests/:id/approve', async (req, res) => {
         );
         const updated = await query('SELECT * FROM competency_change_requests WHERE id = ?', [id]);
         res.json(mapChangeRequest(updated[0]));
+        emailCompetencyChangeDecision(updated[0]);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -10429,6 +10619,7 @@ app.put('/api/competency-change-requests/:id/reject', async (req, res) => {
         );
         const updated = await query('SELECT * FROM competency_change_requests WHERE id = ?', [id]);
         res.json(mapChangeRequest(updated[0]));
+        emailCompetencyChangeDecision(updated[0]);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -10632,6 +10823,10 @@ app.post('/api/competency-assessments', async (req, res) => {
         }
         res.json({ success: true });
         closeNusaworkTasksAfter('competency_assessment');
+        // The employee hears their leader filled in this quarter's assessment.
+        if (String(employeeId) !== String(assessedByEmployeeId || '')) {
+            sendNotificationEmail({ kind: 'competency_assessment_submitted', employeeIds: [employeeId], title: 'Penilaian Kompetensi Baru', message: `${assessedByName || 'Atasan Anda'} telah mengisi penilaian kompetensi Anda untuk Q${quarter} ${year}.`, path: '/competency-mine' });
+        }
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -10820,7 +11015,7 @@ app.delete('/api/external-training/:id', async (req, res) => {
     try {
         if (!requireHR(req, res)) return;
         const { id } = req.params;
-        const rows = await query('SELECT certificate_link, renewal_certificate_link, employee_id, nusawork_id_group FROM external_training_requests WHERE id = ?', [id]);
+        const rows = await query('SELECT certificate_link, renewal_certificate_link, employee_id, nusawork_id_group, title, deleted_at FROM external_training_requests WHERE id = ?', [id]);
         if (rows[0]) {
             deleteLocalUpload(rows[0].certificate_link);
             deleteLocalUpload(rows[0].renewal_certificate_link);
@@ -10835,6 +11030,9 @@ app.delete('/api/external-training/:id', async (req, res) => {
 
         res.json({ success: true });
         closeNusaworkTasksAfter('external_training_request', 'external_training_approved', 'external_certificate_check');
+        if (rows[0] && !rows[0].deleted_at && rows[0].employee_id) {
+            sendNotificationEmail({ kind: 'external_training_deleted', employeeIds: [rows[0].employee_id], title: 'Pengajuan Training Eksternal Dihapus', message: `Pengajuan training eksternal "${rows[0].title}" Anda telah dihapus oleh HR.`, path: '/training/external' });
+        }
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

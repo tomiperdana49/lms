@@ -841,6 +841,24 @@ export const initDB = async () => {
             console.error("Error creating general_ticket_reminders table:", e);
         }
 
+        // One row per LMS notification email sent (or failed), so HR can check whether someone got it.
+        try {
+            await connection.query(`
+                CREATE TABLE IF NOT EXISTS email_notification_logs (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    kind VARCHAR(60) NOT NULL,
+                    recipient_email VARCHAR(255) NOT NULL,
+                    subject VARCHAR(255) NOT NULL,
+                    status ENUM('SENT', 'FAILED') NOT NULL,
+                    error_message TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_email_notification_logs_created (created_at)
+                )
+            `);
+        } catch (e) {
+            console.error("Error creating email_notification_logs table:", e);
+        }
+
         // MIGRATION: Widen general_ticket_reminders.period - per-record reminders (Nusawork tasks for a
         // SIMAS loan "loan:<uuid>" or an external training request) use longer keys than a month/quarter.
         try {
