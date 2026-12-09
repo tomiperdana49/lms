@@ -15,7 +15,8 @@
     "loadCoursesFailed": "Gagal memuat kursus: {{message}}",
     "deleteCourseFailed": "Gagal menghapus kursus.",
     "saveCourseFailed": "Gagal menyimpan kursus: {{message}}",
-    "checkConnection": "Silakan periksa koneksi Anda."
+    "checkConnection": "Silakan periksa koneksi Anda.",
+    "driveDurationRequired": "Modul \"{{title}}\" memakai video Google Drive: isi durasinya (misal 45:00) sesuai panjang video."
   },
   "confirm": {
     "deleteCourseTitle": "Hapus Kursus",
@@ -62,7 +63,10 @@
     "delete": "Hapus",
     "createFinalEvalButton": "Buat Kuis Evaluasi Akhir (Post-Test)",
     "close": "Tutup",
-    "saveChanges": "Simpan Perubahan"
+    "saveChanges": "Simpan Perubahan",
+    "videoSource": "Sumber video",
+    "driveIdPlaceholder": "Tautan atau ID file Google Drive",
+    "driveHint": "Video Google Drive: bagikan file sebagai \"Siapa saja yang memiliki link\" (atau semua orang di organisasi) agar bisa diputar. LMS tidak bisa membaca posisi video Drive, jadi modul dianggap selesai setelah peserta membukanya selama 80% dari durasi. Isi durasi sesuai panjang video."
   },
   "header": {
     "badge": "Arsitektur Modul",

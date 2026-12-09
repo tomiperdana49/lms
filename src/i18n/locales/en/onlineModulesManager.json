@@ -15,7 +15,8 @@
     "loadCoursesFailed": "Failed to load courses: {{message}}",
     "deleteCourseFailed": "Failed to delete course.",
     "saveCourseFailed": "Failed to save course: {{message}}",
-    "checkConnection": "Please check the connection."
+    "checkConnection": "Please check the connection.",
+    "driveDurationRequired": "Module \"{{title}}\" uses a Google Drive video: set its duration (e.g. 45:00) to the video's length."
   },
   "confirm": {
     "deleteCourseTitle": "Delete Course",
@@ -62,7 +63,10 @@
     "delete": "Delete",
     "createFinalEvalButton": "Create Final Evaluation Quiz (Post-Test)",
     "close": "Close",
-    "saveChanges": "Save Changes"
+    "saveChanges": "Save Changes",
+    "videoSource": "Video source",
+    "driveIdPlaceholder": "Google Drive file link or ID",
+    "driveHint": "Google Drive video: share the file as \"Anyone with the link\" (or everyone in the organization) so it can play. The LMS can't read a Drive video's position, so the module counts as done once the learner has had it open for 80% of its duration. Set the duration to the video's length."
   },
   "header": {
     "badge": "Module Architecture",

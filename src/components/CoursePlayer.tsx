@@ -9,6 +9,10 @@ import { API_BASE_URL } from '../config';
 import type { Course, Quiz, User } from '../types';
 import PopupNotification from './PopupNotification';
 import ConfirmationModal from './ConfirmationModal';
+import { DRIVE_WATCH_RATIO, driveEmbedUrl, moduleDurationSeconds } from '../utils/moduleVideo';
+
+// Seconds as m:ss (minutes may exceed 60), for the Drive watch-time line.
+const formatClock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 interface CoursePlayerProps {
     user: User;
@@ -376,7 +380,7 @@ const CoursePlayer = ({ user }: CoursePlayerProps) => {
 
     // Initialize Player when active module changes
     useEffect(() => {
-        if (!activeModule || !activeModule.videoId || viewMode !== 'player') return;
+        if (!activeModule || !activeModule.videoId || viewMode !== 'player' || activeModule.videoType === 'gdrive') return;
 
         // NEW: PRE-TEST BLOCK (Completion required, passing not mandatory)
         if (loadingResults) return; // Wait until we know for sure if pre-test was taken
@@ -546,6 +550,56 @@ const CoursePlayer = ({ user }: CoursePlayerProps) => {
         };
     }, [activeModuleId, activeModule, activeCourse, viewMode, quizResults, preQuizResults, activeQuiz, userId, moduleProgress]);
     // Simplified dependencies but included necessary ones for closure correctness
+
+    // --- Google Drive videos ---
+    // A Drive embed can't report playback, so a Drive module counts as watched once the learner has
+    // had it open - tab visible, no quiz on top - for DRIVE_WATCH_RATIO of its duration. The watched
+    // seconds are saved like a YouTube resume position, so leaving and coming back keeps the count.
+    const [driveWatched, setDriveWatched] = useState(0);
+    const driveWatchRef = useRef<{ moduleId: number | null; seconds: number }>({ moduleId: null, seconds: 0 });
+    const moduleProgressRef = useRef(moduleProgress);
+    useEffect(() => { moduleProgressRef.current = moduleProgress; }, [moduleProgress]);
+    const isDriveModule = activeModule?.videoType === 'gdrive';
+    const driveRequiredSeconds = isDriveModule ? Math.max(60, Math.round(moduleDurationSeconds(activeModule?.duration) * DRIVE_WATCH_RATIO)) : 0;
+
+    useEffect(() => {
+        if (!isDriveModule || !activeModule || viewMode !== 'player' || loadingResults) return;
+        const moduleId = activeModule.id;
+        const alreadyCompleted = !!activeModule.completed;
+        if (driveWatchRef.current.moduleId !== moduleId) {
+            driveWatchRef.current = { moduleId, seconds: Number(moduleProgressRef.current[moduleId]) || 0 };
+        }
+        setDriveWatched(driveWatchRef.current.seconds);
+        setIsVideoCompleted(alreadyCompleted || driveWatchRef.current.seconds >= driveRequiredSeconds);
+        if (alreadyCompleted || activeQuiz) return;
+
+        const save = () => {
+            if (!activeCourse?.id || driveWatchRef.current.seconds <= 0) return;
+            fetch(`${API_BASE_URL}/api/progress/time`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ userId, employee_id: user.employee_id, courseId: activeCourse.id, moduleId, timestamp: driveWatchRef.current.seconds })
+            }).catch(() => { /* ignore */ });
+        };
+        let unsaved = 0;
+        const tick = setInterval(() => {
+            if (document.visibilityState !== 'visible' || driveWatchRef.current.seconds >= driveRequiredSeconds) return;
+            driveWatchRef.current.seconds += 1;
+            unsaved += 1;
+            setDriveWatched(driveWatchRef.current.seconds);
+            if (unsaved >= 10) { unsaved = 0; save(); }
+            if (driveWatchRef.current.seconds >= driveRequiredSeconds) {
+                save();
+                setIsVideoCompleted(true);
+                const results = quizResultsRef.current;
+                if (activeModule.quiz && (!results[moduleId] || results[moduleId] < 100)) {
+                    setActiveQuiz({ quiz: activeModule.quiz, moduleId, type: 'POST' });
+                }
+            }
+        }, 1000);
+        return () => { clearInterval(tick); if (unsaved > 0) save(); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the module, not on every progress refresh
+    }, [isDriveModule, activeModule?.id, activeModule?.completed, viewMode, loadingResults, activeQuiz, driveRequiredSeconds, activeCourse?.id, userId]);
 
     // Keep the YouTube player's internal canvas in sync with its container's actual
     // pixel size. Responsive breakpoints (e.g. switching between the stacked mobile
@@ -1276,7 +1330,16 @@ const CoursePlayer = ({ user }: CoursePlayerProps) => {
                     <div className="w-full h-full flex flex-col">
                         <div className="flex items-center justify-center p-2 lg:p-10 lg:flex-1 lg:min-h-[400px]">
                             <div ref={videoContainerRef} className="w-full max-w-[280px] mx-auto lg:max-w-5xl lg:mx-0 aspect-video bg-black rounded-2xl overflow-hidden shadow-2xl relative ring-1 ring-slate-800 group">
-                                {activeModule?.videoType === 'youtube' && activeModule.videoId ? (
+                                {activeModule?.videoType === 'gdrive' && activeModule.videoId ? (
+                                    <iframe
+                                        key={activeModule.id}
+                                        src={driveEmbedUrl(activeModule.videoId)}
+                                        title={activeModule.title}
+                                        allow="autoplay; fullscreen"
+                                        allowFullScreen
+                                        className="absolute inset-0 w-full h-full border-0"
+                                    />
+                                ) : activeModule?.videoType === 'youtube' && activeModule.videoId ? (
                                     <div id="youtube-player" className="absolute inset-0" />
                                 ) : (
                                     <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-500 bg-slate-900/50 backdrop-blur-sm">
@@ -1298,6 +1361,13 @@ const CoursePlayer = ({ user }: CoursePlayerProps) => {
                                                 <Clock size={12} className="md:hidden" /> <Clock size={14} className="hidden md:block" /> {activeModule?.duration || t('player.durationFallback')}
                                             </div>
                                         </div>
+                                        {isDriveModule && !activeModule?.completed && (
+                                            <p className={`mt-2 text-xs md:text-sm font-semibold ${isVideoCompleted ? 'text-emerald-400' : 'text-amber-300'}`}>
+                                                {isVideoCompleted
+                                                    ? t('player.driveWatchDone')
+                                                    : t('player.driveWatchProgress', { watched: formatClock(driveWatched), required: formatClock(driveRequiredSeconds) })}
+                                            </p>
+                                        )}
                                     </div>
                                     <p className="hidden md:block text-slate-400 leading-relaxed max-w-2xl mt-4">
                                         {t('player.moduleHint')}
@@ -1366,7 +1436,7 @@ const CoursePlayer = ({ user }: CoursePlayerProps) => {
                                             {activeModule && (isVideoCompleted || (activeModule.quiz && activeModule.quiz.questions && activeModule.quiz.questions.length > 0 && (quizResults[activeModule.id] || 0) >= 100) || activeModule.completed) && !activeModule.completed && (
 
                                                 <div className="flex gap-2">
-                                                    <button
+                                                    {!isDriveModule && <button
                                                         onClick={() => {
                                                             if (playerRef.current && playerRef.current.loadVideoById && activeModule?.videoId) {
                                                                 playerRef.current.loadVideoById({
@@ -1383,7 +1453,7 @@ const CoursePlayer = ({ user }: CoursePlayerProps) => {
                                                         className="px-6 py-3 rounded-xl font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all flex items-center gap-2"
                                                     >
                                                         <PlayCircle size={20} /> {t('player.replay')}
-                                                    </button>
+                                                    </button>}
                                                     {activeModule?.quiz && activeModule.quiz.questions && activeModule.quiz.questions.length > 0 && activeModule.id && (!quizResults[activeModule.id] || quizResults[activeModule.id] < 100) ? (
                                                         <button
                                                             onClick={() => { if (activeModule) setActiveQuiz({ quiz: activeModule.quiz!, moduleId: activeModule.id, type: 'POST' }); }}

@@ -5,6 +5,7 @@ import { API_BASE_URL } from '../config';
 import type { Course, Module, Quiz } from '../types';
 import PopupNotification from './PopupNotification';
 import ConfirmationModal from './ConfirmationModal';
+import { moduleDurationSeconds, parseDriveFileId, parseYoutubeId } from '../utils/moduleVideo';
 
 interface CompletionEntry {
     employeeId: string | null;
@@ -226,6 +227,12 @@ const OnlineModulesManager = () => {
 
     const handleSaveCourse = async () => {
         if (!editingCourse) return;
+        // A Drive module is completed by watch time measured against its duration, so it needs one.
+        const driveWithoutDuration = editingCourse.modules.find(m => m.videoType === 'gdrive' && moduleDurationSeconds(m.duration) < 60);
+        if (driveWithoutDuration) {
+            setPopup({ type: 'error', message: t('errors.driveDurationRequired', { title: driveWithoutDuration.title || '-' }), isOpen: true });
+            return;
+        }
         const isNew = !courses.find(c => c.id === editingCourse.id);
         try {
             // Intensive logging to verify data BEFORE stringify
@@ -460,29 +467,33 @@ const OnlineModulesManager = () => {
                                                             />
                                                             <Clock size={14} className="absolute left-2.5 top-3 text-slate-400" />
                                                         </div>
+                                                        <select
+                                                            value={mod.videoType === 'gdrive' ? 'gdrive' : 'youtube'}
+                                                            onChange={e => {
+                                                                const newMods = [...editingCourse.modules];
+                                                                newMods[idx] = { ...mod, videoType: e.target.value as 'youtube' | 'gdrive' };
+                                                                setEditingCourse({ ...editingCourse, modules: newMods });
+                                                            }}
+                                                            title={t('editor.videoSource')}
+                                                            className="px-2 py-2 rounded-lg border border-slate-200 text-sm bg-white"
+                                                        >
+                                                            <option value="youtube">YouTube</option>
+                                                            <option value="gdrive">Google Drive</option>
+                                                        </select>
                                                         <div className="relative flex-1">
                                                             <input
                                                                 value={mod.videoId || ''}
                                                                 onChange={e => {
-                                                                    const val = e.target.value;
-                                                                    let videoId = val;
-                                                                    try {
-                                                                        if (val.includes('youtube.com') || val.includes('youtu.be')) {
-                                                                            const url = new URL(val.startsWith('http') ? val : `https://${val}`);
-                                                                            if (val.includes('youtu.be')) {
-                                                                                videoId = url.pathname.slice(1);
-                                                                            } else {
-                                                                                videoId = url.searchParams.get('v') || videoId;
-                                                                            }
-                                                                        }
-                                                                    } catch (err) {
-                                                                        console.log('Not a valid URL, treating as ID', err);
-                                                                    }
+                                                                    // A pasted link sets the source too; a bare id keeps the chosen one.
+                                                                    const val = e.target.value.trim();
+                                                                    const driveId = parseDriveFileId(val);
+                                                                    const youtubeId = driveId ? null : parseYoutubeId(val);
+                                                                    const videoType = driveId ? 'gdrive' : youtubeId ? 'youtube' : (mod.videoType === 'gdrive' ? 'gdrive' : 'youtube');
                                                                     const newMods = [...editingCourse.modules];
-                                                                    newMods[idx] = { ...mod, videoId: videoId };
+                                                                    newMods[idx] = { ...mod, videoType, videoId: driveId || youtubeId || val };
                                                                     setEditingCourse({ ...editingCourse, modules: newMods });
                                                                 }}
-                                                                placeholder={t('editor.videoIdPlaceholder')}
+                                                                placeholder={mod.videoType === 'gdrive' ? t('editor.driveIdPlaceholder') : t('editor.videoIdPlaceholder')}
                                                                 className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono focus:ring-2 focus:ring-blue-500 outline-none"
                                                             />
                                                         </div>
@@ -498,6 +509,9 @@ const OnlineModulesManager = () => {
                                                     <Trash2 size={18} />
                                                 </button>
                                             </div>
+                                            {mod.videoType === 'gdrive' && (
+                                                <p className="pl-8 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">{t('editor.driveHint')}</p>
+                                            )}
 
                                             <div className="pl-8 pt-2 border-t border-slate-200/50 flex flex-col gap-4">
                                                 {/* Pre-Quiz Section Removed */}

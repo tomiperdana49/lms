@@ -75,7 +75,7 @@ export interface Module {
     id: number;
     title: string;
     duration: string;
-    videoType?: 'youtube' | 'local';
+    videoType?: 'youtube' | 'local' | 'gdrive';
     videoId?: string;
     locked: boolean;
     completed?: boolean;

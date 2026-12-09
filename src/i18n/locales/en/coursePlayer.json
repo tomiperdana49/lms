@@ -39,7 +39,9 @@
     "watchToUnlockQuiz": "Watch video until the end to unlock the Quiz",
     "watchUntilFinished": "Watch until finished",
     "replay": "Replay",
-    "startModuleQuiz": "Start Module Quiz"
+    "startModuleQuiz": "Start Module Quiz",
+    "driveWatchProgress": "Watch time {{watched}} / {{required}} — keep this page open until it is reached to unlock the next step.",
+    "driveWatchDone": "Watch time reached. You can continue to the next step."
   },
   "sidebar": {
     "materialList": "Material List",

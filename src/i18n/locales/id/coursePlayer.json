@@ -39,7 +39,9 @@
     "watchToUnlockQuiz": "Tonton video hingga selesai untuk membuka Kuis",
     "watchUntilFinished": "Tonton hingga selesai",
     "replay": "Putar Ulang",
-    "startModuleQuiz": "Mulai Kuis Modul"
+    "startModuleQuiz": "Mulai Kuis Modul",
+    "driveWatchProgress": "Waktu tonton {{watched}} / {{required}} — tetap buka halaman ini sampai waktu terpenuhi untuk membuka langkah berikutnya.",
+    "driveWatchDone": "Waktu tonton terpenuhi. Silakan lanjut ke langkah berikutnya."
   },
   "sidebar": {
     "materialList": "Daftar Materi",
