@@ -20,10 +20,12 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // --- MAILER SETUP ---
+const SMTP_PORT_NUMBER = parseInt(process.env.SMTP_PORT || '587');
 const transporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST || 'smtp.gmail.com',
-    port: parseInt(process.env.SMTP_PORT || '587'),
-    secure: false, // true for 465, false for other ports
+    port: SMTP_PORT_NUMBER,
+    // Port 465 is SSL from the start; other ports (587) upgrade with STARTTLS. SMTP_SECURE=true/false overrides.
+    secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : SMTP_PORT_NUMBER === 465,
     auth: {
         user: process.env.SMTP_USER, // e.g. 'user@gmail.com'
         pass: process.env.SMTP_PASS  // e.g. 'password'
