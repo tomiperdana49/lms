@@ -9973,7 +9973,10 @@ app.post('/api/idp/:id/submit', async (req, res) => {
         await query("UPDATE idp_plans SET status = 'Pending', created_by_date = COALESCE(created_by_date, CURDATE()) WHERE id = ?", [id]);
         res.json({ success: true });
         closeNusaworkTasksAfter('idp_new_employee', 'idp_staff_empty');
-        idpPlanForEmail(id).then(p => p && sendNotificationEmail({
+        // No email when HR already got the Nusawork task for this plan (an employee's own import).
+        query("SELECT 1 FROM general_ticket_logs WHERE kind = 'idp_import' AND reference = ? AND status = 'SUCCESS' LIMIT 1", [`idp:${id}`])
+            .then(([task]) => task ? null : idpPlanForEmail(id))
+            .then(p => p && sendNotificationEmail({
             kind: 'idp_submitted', toHR: true, title: 'Pengajuan IDP Baru',
             message: `${p.employee_name || p.employee_id} mengajukan IDP (Individual Development Plan) untuk tahun ${p.period_year}, menunggu persetujuan Anda.`,
             path: '/admin/idp'
