@@ -7,6 +7,7 @@ import {
 import { API_BASE_URL } from '../config';
 import type { Employee } from '../types';
 import { computeMonthlyTargets, scheduleLabel, type ScheduleRule } from '../utils/trainingPlanSchedule';
+import CompetencyTagPicker from './CompetencyTagPicker';
 
 // --- Types (mirror the TRAINING PLAN section of server.js) ---
 export interface TrainingPlanAudience {
@@ -34,6 +35,8 @@ export interface TrainingPlan {
     period_start: string;
     period_end: string;
     monthly_targets: Record<string, number>;
+    // Competency catalogue names the program develops (see CompetencyTagPicker).
+    competency_tags?: string[];
 }
 
 interface MonthStat { planned: number; realized: number; scheduled: number; unclosed: number }
@@ -228,7 +231,7 @@ const PlanFormModal = ({ plan, employees, options, onClose, onSaved }: {
     const [form, setForm] = useState<Omit<TrainingPlan, 'id'>>(() => plan ? { ...plan, audience: { ...EMPTY_AUDIENCE, ...plan.audience } } : {
         title: '', trainers: [], competency_type: '', branches: [], target_label: '', audience: { ...EMPTY_AUDIENCE }, schedule_note: '',
         schedule_rules: [{ weekday: 1, week: 0, start_time: '', end_time: '' }],
-        period_start: `${year}-01-01`, period_end: `${year}-12-31`, monthly_targets: {},
+        period_start: `${year}-01-01`, period_end: `${year}-12-31`, monthly_targets: {}, competency_tags: [],
     });
     const [trainerInput, setTrainerInput] = useState('');
     const [preview, setPreview] = useState<{ count: number; employees: { id_employee: string; full_name: string; branch_name: string }[] } | null>(null);
@@ -322,6 +325,9 @@ const PlanFormModal = ({ plan, employees, options, onClose, onSaved }: {
                                 <option value="">{t('form.categoryPlaceholder')}</option>
                                 {CATEGORY_OPTIONS.map(c => <option key={c} value={c}>{t(`categories.${c}`)}</option>)}
                             </select>
+                        </div>
+                        <div className="md:col-span-2">
+                            <CompetencyTagPicker value={form.competency_tags || []} onChange={names => setForm(f => ({ ...f, competency_tags: names }))} />
                         </div>
                         <div className="md:col-span-2">
                             <ChipSelect label={t('form.branches')} options={options?.branches || []} value={form.branches}

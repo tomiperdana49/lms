@@ -1,0 +1,50 @@
+{
+  "picker": {
+    "label": "Kompetensi Terkait",
+    "placeholder": "Pilih kompetensi dari katalog...",
+    "search": "Cari kompetensi...",
+    "empty": "Kompetensi tidak ditemukan",
+    "hint": "Dipakai untuk merekomendasikan materi ini kepada karyawan yang kompetensinya masih di bawah standar.",
+    "legacy": "Teks lama: {{value}}",
+    "remove": "Hapus {{name}}"
+  },
+  "types": {
+    "CORE": "Core",
+    "FUNCTIONAL": "Functional",
+    "LEADERSHIP": "Leadership"
+  },
+  "recommendations": {
+    "title": "Rekomendasi Pengembangan",
+    "subtitle": "Berdasarkan gap kompetensi {{period}}",
+    "loading": "Memuat rekomendasi...",
+    "noGap": "Tidak ada gap kompetensi pada periode ini.",
+    "gapLine": "Standar {{standard}} • Aktual {{actual}}",
+    "gapBadge": "Gap -{{gap}}",
+    "nothingTagged": "Belum ada materi untuk kompetensi ini. Diskusikan bentuk pengembangannya dengan atasan.",
+    "courses": "Modul Online",
+    "sessions": "Training Internal Mendatang",
+    "plans": "Program Training Terencana",
+    "externals": "Training Eksternal yang Pernah Diikuti Rekan",
+    "completed": "Selesai",
+    "invited": "Sudah terdaftar",
+    "takenByMe": "Pernah Anda ikuti",
+    "participants": "{{count}} karyawan",
+    "openCourse": "Buka modul",
+    "openSession": "Lihat sesi",
+    "requestExternal": "Ajukan training ini",
+    "addToIdp": "Tambahkan ke IDP",
+    "inIdp": "Sudah di IDP",
+    "addedToIdp": "Ditambahkan ke IDP",
+    "addFailed": "Gagal menambahkan ke IDP",
+    "noIdp": "Buat IDP tahun ini untuk bisa menambahkan rekomendasi sebagai aksi IDP.",
+    "actionCourse": "Menyelesaikan modul online \"{{title}}\" untuk kompetensi {{competency}} (level {{actual}} → {{standard}})",
+    "actionSession": "Mengikuti training internal \"{{title}}\" untuk kompetensi {{competency}} (level {{actual}} → {{standard}})",
+    "actionPlan": "Mengikuti program training \"{{title}}\" untuk kompetensi {{competency}} (level {{actual}} → {{standard}})",
+    "actionExternal": "Mengikuti training eksternal \"{{title}}\" untuk kompetensi {{competency}} (level {{actual}} → {{standard}})",
+    "actionGeneric": "Meningkatkan kompetensi {{competency}} dari level {{actual}} ke {{standard}}",
+    "addGeneric": "Tambahkan sebagai aksi IDP",
+    "planPeriod": "{{start}} – {{end}}",
+    "prefilled": "Form diisi dari rekomendasi training eksternal. Sesuaikan tanggal dan detail lainnya sebelum mengajukan.",
+    "addedToForm": "Ditambahkan ke baris aksi di form IDP. Jangan lupa simpan IDP."
+  }
+}

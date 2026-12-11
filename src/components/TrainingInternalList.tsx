@@ -41,6 +41,10 @@ import PopupNotification from './PopupNotification';
 import ConfirmationModal from './ConfirmationModal';
 import InternalCertificateTemplate from './InternalCertificateTemplate';
 import TrainingPlanManager, { type TrainingPlan, type TrainingPlanManagerHandle } from './TrainingPlanManager';
+import CompetencyTagPicker from './CompetencyTagPicker';
+
+// Competency types of the employee competency catalogue - a session's type follows its tags.
+const COMPETENCY_TYPE_OPTIONS = ['CORE', 'FUNCTIONAL', 'LEADERSHIP'];
 
 const renderTextWithLinks = (text: string) => {
     if (!text) return null;
@@ -138,6 +142,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
         description: '',
         competency_type: '' as string,
         competency_name: '',
+        competency_tags: [] as string[],
         pre_test_data: null as any,
         post_test_data: null as any,
         material_link: '',
@@ -1075,6 +1080,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             description: (meeting.description && meeting.description !== 'No description provided.') ? meeting.description : (meeting.agenda || ''),
             competency_type: meeting.competency_type || '',
             competency_name: meeting.competency_name || '',
+            competency_tags: meeting.competency_tags || [],
             pre_test_data: meeting.pre_test_data || { questions: [] },
             post_test_data: meeting.post_test_data || { questions: [] },
             material_link: meeting.material_link || '',
@@ -1129,6 +1135,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             description: (meeting.description && meeting.description !== 'No description provided.') ? meeting.description : (meeting.agenda || ''),
             competency_type: meeting.competency_type || '',
             competency_name: meeting.competency_name || '',
+            competency_tags: meeting.competency_tags || [],
             pre_test_data: meeting.pre_test_data || { questions: [] },
             post_test_data: meeting.post_test_data || { questions: [] },
             material_link: meeting.material_link || '',
@@ -1287,6 +1294,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             training_plan_id: planId,
             title: fd.title || plan?.title || '',
             competency_type: fd.competency_type || plan?.competency_type || '',
+            competency_tags: fd.competency_tags.length > 0 ? fd.competency_tags : (plan?.competency_tags || []),
             // Time from the plan's schedule pattern: the rule for the session's weekday, else the first.
             ...(() => {
                 if (!plan || fd.startTime || fd.endTime) return {};
@@ -1379,7 +1387,9 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
             location: formData.location,
             description: formData.description,
             competency_type: formData.competency_type,
-            competency_name: formData.competency_name,
+            // Old reports and exports read competency_name: the picked tags, or the old free text.
+            competency_name: formData.competency_tags.length > 0 ? formData.competency_tags.join(', ') : formData.competency_name,
+            competency_tags: formData.competency_tags,
             guests: {
                 status: 'Awaiting',
                 count: invitedEmployeeIds.length,  // Only employees (not host)
@@ -1679,7 +1689,7 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
     };
 
     const resetForm = () => {
-        setFormData({ title: '', date: '', startTime: '', endTime: '', host: '', host_id: '', type: 'Online', location: '', meetLink: '', description: '', competency_type: '', competency_name: '', pre_test_data: { questions: [] }, post_test_data: { questions: [] }, material_link: '', training_gr_type: '', training_plan_id: null });
+        setFormData({ title: '', date: '', startTime: '', endTime: '', host: '', host_id: '', type: 'Online', location: '', meetLink: '', description: '', competency_type: '', competency_name: '', competency_tags: [], pre_test_data: { questions: [] }, post_test_data: { questions: [] }, material_link: '', training_gr_type: '', training_plan_id: null });
         setInvitedEmails([]);
         setInvitedEmployeeIds([]);
         setHostSearch('');
@@ -3685,8 +3695,20 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                                     </div>
                                 </div>
 
-                                {/* Competency Type & Name */}
-                                <div className="grid grid-cols-2 gap-4">
+                                {/* Competency: picked from the employee competency catalogue; the type follows the first pick */}
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div className="md:col-span-2">
+                                        <CompetencyTagPicker
+                                            label={t('createModal.competencyNameLabel')}
+                                            value={formData.competency_tags}
+                                            legacyText={formData.competency_name}
+                                            onChange={(names, selected) => setFormData(fd => ({
+                                                ...fd,
+                                                competency_tags: names,
+                                                competency_type: selected[0]?.type || fd.competency_type
+                                            }))}
+                                        />
+                                    </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">{t('createModal.competencyTypeLabel')}</label>
                                         <select
@@ -3695,21 +3717,13 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                                             onChange={e => setFormData({ ...formData, competency_type: e.target.value })}
                                         >
                                             <option value="">{t('createModal.selectTypePlaceholder')}</option>
-                                            <option value="Behavioral">{t('createModal.competencyBehavioral')}</option>
-                                            <option value="Core">{t('createModal.competencyCore')}</option>
-                                            <option value="Technical/Functional">{t('createModal.competencyTechnical')}</option>
-                                            <option value="Managerial">{t('createModal.competencyManagerial')}</option>
+                                            {COMPETENCY_TYPE_OPTIONS.map(type => (
+                                                <option key={type} value={type}>{t(`types.${type}`, { ns: 'competencyTags' })}</option>
+                                            ))}
+                                            {formData.competency_type && !COMPETENCY_TYPE_OPTIONS.includes(formData.competency_type) && (
+                                                <option value={formData.competency_type}>{formData.competency_type}</option>
+                                            )}
                                         </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">{t('createModal.competencyNameLabel')}</label>
-                                        <input
-                                            type="text"
-                                            placeholder={t('createModal.competencyNamePlaceholder')}
-                                            className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none transition-all font-semibold text-slate-700"
-                                            value={formData.competency_name}
-                                            onChange={e => setFormData({ ...formData, competency_name: e.target.value })}
-                                        />
                                     </div>
                                 </div>
 

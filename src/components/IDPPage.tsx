@@ -26,6 +26,7 @@ import PopupNotification from './PopupNotification';
 import IDPDetailInfoTable from './IDPDetailInfoTable';
 import { MandatoryProgressCheck, MandatoryProgressNote } from './IDPMandatoryProgress';
 import { idpLabelCell, idpValueCell, idpSectionHeaderCell, idpHintCell, idpContentCell } from './idpTableStyles';
+import CompetencyRecommendations from './CompetencyRecommendations';
 
 interface IDPPageProps {
     currentUser: User | null;
@@ -207,6 +208,19 @@ export default function IDPPage({ currentUser }: IDPPageProps) {
     }, [currentYearPlan?.id, currentYearPlan?.status, detail?.id]);
 
     const addActionRow = () => setDraft(d => ({ ...d, actionItems: [...d.actionItems, { action_description: '', target_time: '', is_completed: false, notes: '' }] }));
+    // A competency-gap recommendation added while the form is open: fills the first empty row, else a new one.
+    const addRecommendedAction = (description: string, targetTime: string) => {
+        if (draft.actionItems.some(a => a.action_description.trim() === description)) return false;
+        setDraft(d => {
+            const emptyIndex = d.actionItems.findIndex(a => !a.is_mandatory && !a.action_description.trim());
+            const item = { action_description: description, target_time: targetTime, is_completed: false, notes: '' };
+            const actionItems = emptyIndex >= 0
+                ? d.actionItems.map((a, i) => (i === emptyIndex ? { ...a, ...item } : a))
+                : [...d.actionItems, item];
+            return { ...d, actionItems };
+        });
+        return true;
+    };
     const removeActionRow = (idx: number) => setDraft(d => ({ ...d, actionItems: d.actionItems.filter((_, i) => i !== idx) }));
     const updateActionRow = (idx: number, patch: Partial<ActionItemDraft>) => setDraft(d => ({
         ...d, actionItems: d.actionItems.map((item, i) => i === idx ? { ...item, ...patch } : item)
@@ -746,6 +760,14 @@ export default function IDPPage({ currentUser }: IDPPageProps) {
                         )}
                     </div>
 
+                    {currentUser?.employee_id && (
+                        <CompetencyRecommendations
+                            employeeId={currentUser.employee_id}
+                            onIdpChanged={() => { if (currentYearPlan?.id) fetchDetail(currentYearPlan.id); }}
+                            onAddAction={(isEditingForm || manualEditMode) ? addRecommendedAction : undefined}
+                        />
+                    )}
+
                     {pastPlans.length > 0 && (
                         <div>
                             <h3 className="text-sm font-bold text-gray-500 uppercase tracking-widest mb-3">{t('form.pastPlans')}</h3>
@@ -846,6 +868,8 @@ export default function IDPPage({ currentUser }: IDPPageProps) {
                                             <span className="font-bold text-indigo-600">{teamDetail.learningProgress.totalJam} / {MANDATORY_TARGET_HOURS} {t('form.hours')}</span>
                                         </div>
                                     )}
+
+                                    {plan.employee_id && <CompetencyRecommendations employeeId={plan.employee_id} />}
 
                                     {plan.status === 'Approved' ? (
                                         <div className="flex flex-wrap items-center gap-3">

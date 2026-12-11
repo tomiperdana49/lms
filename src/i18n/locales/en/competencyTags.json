@@ -1,0 +1,50 @@
+{
+  "picker": {
+    "label": "Related Competencies",
+    "placeholder": "Pick competencies from the catalogue...",
+    "search": "Search competencies...",
+    "empty": "No competency found",
+    "hint": "Used to recommend this learning to employees whose competency is still below standard.",
+    "legacy": "Old text: {{value}}",
+    "remove": "Remove {{name}}"
+  },
+  "types": {
+    "CORE": "Core",
+    "FUNCTIONAL": "Functional",
+    "LEADERSHIP": "Leadership"
+  },
+  "recommendations": {
+    "title": "Development Recommendations",
+    "subtitle": "Based on the competency gaps of {{period}}",
+    "loading": "Loading recommendations...",
+    "noGap": "No competency gaps in this period.",
+    "gapLine": "Standard {{standard}} • Actual {{actual}}",
+    "gapBadge": "Gap -{{gap}}",
+    "nothingTagged": "No learning is tagged with this competency yet. Discuss how to develop it with your leader.",
+    "courses": "Online Modules",
+    "sessions": "Upcoming Internal Training",
+    "plans": "Planned Training Programs",
+    "externals": "External Training Colleagues Took",
+    "completed": "Completed",
+    "invited": "Already registered",
+    "takenByMe": "You took this",
+    "participants": "{{count}} employee(s)",
+    "openCourse": "Open module",
+    "openSession": "View session",
+    "requestExternal": "Request this training",
+    "addToIdp": "Add to IDP",
+    "inIdp": "Already in IDP",
+    "addedToIdp": "Added to IDP",
+    "addFailed": "Failed to add to IDP",
+    "noIdp": "Create this year's IDP to add recommendations as IDP actions.",
+    "actionCourse": "Complete the online module \"{{title}}\" for the {{competency}} competency (level {{actual}} → {{standard}})",
+    "actionSession": "Attend the internal training \"{{title}}\" for the {{competency}} competency (level {{actual}} → {{standard}})",
+    "actionPlan": "Join the training program \"{{title}}\" for the {{competency}} competency (level {{actual}} → {{standard}})",
+    "actionExternal": "Attend the external training \"{{title}}\" for the {{competency}} competency (level {{actual}} → {{standard}})",
+    "actionGeneric": "Raise the {{competency}} competency from level {{actual}} to {{standard}}",
+    "addGeneric": "Add as an IDP action",
+    "planPeriod": "{{start}} – {{end}}",
+    "prefilled": "Form filled from an external training recommendation. Adjust the dates and other details before submitting.",
+    "addedToForm": "Added to the action rows of the IDP form. Remember to save the IDP."
+  }
+}

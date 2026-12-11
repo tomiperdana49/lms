@@ -1044,6 +1044,24 @@ export const initDB = async () => {
             console.log("Verified competency_change_requests table exists.");
         } catch (e) { console.error("Failed to create competency_change_requests:", e.message); }
 
+        // Which employee competencies (competency_templates.kompetensi, by name - the same name can
+        // sit under several positions) a piece of learning develops: an internal training session
+        // (meeting), a Training Plan, an online module (course) or an external training request.
+        // Drives the "close your competency gap" recommendations. See COMPETENCY TAGS in server.js.
+        try {
+            await connection.query(`
+                CREATE TABLE IF NOT EXISTS competency_tags (
+                    source_type VARCHAR(20) NOT NULL,
+                    source_id INT NOT NULL,
+                    competency_name VARCHAR(255) NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (source_type, source_id, competency_name),
+                    INDEX idx_competency_tags_name (competency_name)
+                ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+            `);
+            console.log("Verified competency_tags table exists.");
+        } catch (e) { console.error("Failed to create competency_tags:", e.message); }
+
         // Audit trail behind the Admin Panel's "Logs" menu - one row per successful write request
         // (and per login), recorded by the activityLogger middleware in server.js.
         try {

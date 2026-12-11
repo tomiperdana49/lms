@@ -31,6 +31,7 @@ import { API_BASE_URL } from '../config';
 import type { TrainingRequest } from '../types';
 import ConfirmationModal from './ConfirmationModal';
 import PopupNotification from './PopupNotification';
+import CompetencyTagPicker from './CompetencyTagPicker';
 
 const resolveFileUrl = (link?: string | null) => {
     if (!link) return undefined;
@@ -303,6 +304,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
     // HR correction fields - lets HR fix data submitted by the employee before processing
     const [hrEditCategory, setHrEditCategory] = useState('');
     const [hrEditTitle, setHrEditTitle] = useState('');
+    const [hrEditCompetencyTags, setHrEditCompetencyTags] = useState<string[]>([]);
     const [hrEditVendor, setHrEditVendor] = useState('');
     const [hrEditLocation, setHrEditLocation] = useState('');
     const [hrEditStartDate, setHrEditStartDate] = useState('');
@@ -385,6 +387,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
             setHrIncentivePaymentType('One-Time');
             setHrEditCategory(selectedRequest.employeeRole || 'Training');
             setHrEditTitle(selectedRequest.title || '');
+            setHrEditCompetencyTags(selectedRequest._original?.competency_tags || []);
             setHrEditVendor(selectedRequest._original?.vendor || '');
             setHrEditLocation(selectedRequest._original?.location || '');
             setHrEditStartDate(toDateValue(selectedRequest._original?.start_date));
@@ -546,6 +549,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                     id: selectedRequest.id,
                     category: hrEditCategory,
                     title: hrEditTitle,
+                    competency_tags: hrEditCompetencyTags,
                     vendor: hrEditVendor,
                     location: hrEditLocation,
                     start_date: hrEditStartDate,
@@ -646,6 +650,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                     incentive_payment_type: (requiresCertificateProof && hrGrantIncentive) ? hrIncentivePaymentType : undefined,
                     category: hrEditCategory,
                     title: hrEditTitle,
+                    competency_tags: hrEditCompetencyTags,
                     vendor: hrEditVendor,
                     location: hrEditLocation,
                     start_date: hrEditStartDate,
@@ -745,6 +750,7 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                     certification_result: isCertificateCategory ? hrCertificationResult : undefined,
                     category: hrEditCategory,
                     title: hrEditTitle,
+                    competency_tags: hrEditCompetencyTags,
                     vendor: hrEditVendor,
                     location: hrEditLocation,
                     start_date: hrEditStartDate,
@@ -1475,6 +1481,12 @@ const TrainingExternalManager = ({ userRole, userName }: { userRole: string; use
                                     <input readOnly value={selectedRequest.title} className="w-full px-4 py-2 border border-slate-200 rounded-xl bg-slate-50 text-slate-700 cursor-not-allowed" />
                                 )}
                             </div>
+                            <CompetencyTagPicker
+                                value={hrEditCompetencyTags}
+                                onChange={names => setHrEditCompetencyTags(names)}
+                                disabled={!isHrEditable}
+                                showHint={isHrEditable}
+                            />
                             {isHrEditable ? (
                                 <div className="grid grid-cols-2 gap-3">
                                     <div>

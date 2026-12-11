@@ -25,6 +25,7 @@ import {
  Ban
 } from 'lucide-react';
 import PopupNotification from './PopupNotification';
+import CompetencyTagPicker from './CompetencyTagPicker';
 
 interface CcOption {
     employeeId: string;
@@ -40,6 +41,8 @@ interface ExternalTrainingProps {
  defaultTab?: TabType;
  // Team request to scroll to and highlight - from an IS5 ticket link (?tab=team_approvals&request=<id>).
  focusRequestId?: number | null;
+ // Approved external training to prefill a new request from - a competency-gap recommendation (?suggest=<id>).
+ suggestRequestId?: number | null;
 }
 
 type TeamStatusFilter = 'All' | 'Pending' | 'Approved' | 'Processed' | 'Rejected';
@@ -51,7 +54,7 @@ const TEAM_STATUS_FILTERS: { value: TeamStatusFilter; labelKey: string }[] = [
  { value: 'Rejected', labelKey: 'teamFilter.rejected' },
 ];
 
-export default function ExternalTraining({ currentUser, isManagementMode, defaultTab, focusRequestId }: ExternalTrainingProps) {
+export default function ExternalTraining({ currentUser, isManagementMode, defaultTab, focusRequestId, suggestRequestId }: ExternalTrainingProps) {
  const { t } = useTranslation('externalTraining');
  const isSupervisor = !!currentUser?.isSupervisor;
  const [activeTab, setActiveTab] = useState<TabType>(defaultTab || 'my_requests');
@@ -119,6 +122,8 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  const [category, setCategory] = useState('Training');
  const [title, setTitle] = useState('');
  const [vendor, setVendor] = useState('');
+ const [competencyTags, setCompetencyTags] = useState<string[]>([]);
+ const [prefilledFromSuggestion, setPrefilledFromSuggestion] = useState(false);
  const [location, setLocation] = useState('');
  const [startDate, setStartDate] = useState('');
  const [endDate, setEndDate] = useState('');
@@ -216,6 +221,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  location,
  payment_method: hasFee ? paymentMethod : null,
  cc_employee_ids: selectedCcIds,
+ competency_tags: competencyTags,
  // Editing: leave attachment_link out to keep the current one.
  ...(editingId && !attachmentChanged ? { attachment_link: undefined } : {})
  })
@@ -241,6 +247,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  const resetRequestForm = () => {
  setTitle(''); setVendor(''); setLocation(''); setRegFee(''); setAttachmentFile(null); setAttachmentUrl(''); setAttachmentMode('file'); setStartDate(''); setEndDate(''); setPaymentMethod('Direct Payment'); setHasFee(false); setSelectedCcIds([]);
  setCategory('Training'); setEditingId(null); setExistingAttachment('');
+ setCompetencyTags([]); setPrefilledFromSuggestion(false);
  };
 
  // yyyy-mm-dd in local time, for <input type="date"> (the API sends DATETIME values as ISO strings).
@@ -264,9 +271,34 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  setAttachmentFile(null); setExistingAttachment(attachment);
  setAttachmentMode(isLink ? 'link' : 'file'); setAttachmentUrl(isLink ? attachment : '');
  setSelectedCcIds(req.cc_employee_ids || []);
+ setCompetencyTags(req.competency_tags || []); setPrefilledFromSuggestion(false);
  setCancelConfirmId(null);
  formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
  };
+
+ // A recommendation's "Request this training": prefill a new request with that training's details
+ // (title, vendor, category, location, fee, competencies) - the employee still sets the dates.
+ const suggestionHandledRef = useRef(false);
+ useEffect(() => {
+ if (!suggestRequestId || suggestionHandledRef.current) return;
+ suggestionHandledRef.current = true;
+ fetch(`${API_BASE_URL}/api/external-training/${suggestRequestId}/template`)
+ .then(res => (res.ok ? res.json() : null))
+ .then((tpl: { category: string; title: string; vendor: string; location: string; registration_fee: number; competency_tags: string[] } | null) => {
+ if (!tpl) return;
+ setActiveTab('my_requests');
+ setEditingId(null);
+ // HR-side categories (e.g. from an import) aren't on this form - fall back to Training.
+ setCategory(['Sertifikat', 'Training', 'Modul'].includes(tpl.category) ? tpl.category : 'Training');
+ setTitle(tpl.title || ''); setVendor(tpl.vendor || ''); setLocation(tpl.location || '');
+ const fee = Number(tpl.registration_fee || 0);
+ setHasFee(fee > 0); setRegFee(fee > 0 ? new Intl.NumberFormat('id-ID').format(fee) : '');
+ setCompetencyTags(tpl.competency_tags || []);
+ setPrefilledFromSuggestion(true);
+ setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+ })
+ .catch(() => {});
+ }, [suggestRequestId]);
 
  const handleCancelRequest = async (id: number) => {
  try {
@@ -564,6 +596,9 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  )}
  </div>
  <form onSubmit={handleRequestSubmit} className="space-y-4">
+ {prefilledFromSuggestion && (
+ <p className="text-xs text-blue-700 bg-blue-50 rounded-lg px-3 py-2">{t('recommendations.prefilled', { ns: 'competencyTags' })}</p>
+ )}
  <div>
  <label className="block text-sm font-medium text-gray-700 mb-1">{t('form.category')}</label>
  <select value={category} onChange={e => setCategory(e.target.value)} className="w-full px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg">
@@ -576,6 +611,7 @@ export default function ExternalTraining({ currentUser, isManagementMode, defaul
  <label className="block text-sm font-medium text-gray-700 mb-1">{t('form.titleLabel')} <span className="text-red-500">*</span></label>
  <input required type="text" value={title} onChange={e => setTitle(e.target.value)} className="w-full px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg" placeholder={t('form.titlePlaceholder')} />
  </div>
+ <CompetencyTagPicker value={competencyTags} onChange={names => setCompetencyTags(names)} />
  <div className="grid grid-cols-2 gap-4">
  <div>
  <label className="block text-sm font-medium text-gray-700 mb-1">{t('form.vendor')} <span className="text-red-500">*</span></label>

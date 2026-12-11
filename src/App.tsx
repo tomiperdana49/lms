@@ -131,7 +131,8 @@ function App() {
   const [deepLinkRecord] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const id = (key: string) => Number(params.get(key)) || null;
-    return { idpPlanId: id('idp'), externalRequestId: id('request') };
+    // ?suggest=<id> on /training/external: prefill a request from a competency-gap recommendation.
+    return { idpPlanId: id('idp'), externalRequestId: id('request'), suggestExternalId: id('suggest') };
   });
 
   // Clicking a "New Competency Assessment" notification should open My Competency on the quarter
@@ -465,6 +466,7 @@ function App() {
             isManagementMode={userRole === 'HR' || userRole === 'HR_ADMIN'}
             defaultTab={deepLinkTab === 'team_approvals' ? 'team_approvals' : undefined}
             focusRequestId={deepLinkRecord.externalRequestId}
+            suggestRequestId={deepLinkRecord.suggestExternalId}
           />
         )}
 

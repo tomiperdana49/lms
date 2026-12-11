@@ -29,6 +29,7 @@ import enTrainingInternalList from './locales/en/trainingInternalList.json';
 import enTrainingPlan from './locales/en/trainingPlan.json';
 import enUserManagement from './locales/en/userManagement.json';
 import enCompetencyTemplate from './locales/en/competencyTemplate.json';
+import enCompetencyTags from './locales/en/competencyTags.json';
 import enCompetencyTeam from './locales/en/competencyTeam.json';
 import enCompetencyApprovals from './locales/en/competencyApprovals.json';
 import enActivityLog from './locales/en/activityLog.json';
@@ -62,6 +63,7 @@ import idTrainingInternalList from './locales/id/trainingInternalList.json';
 import idTrainingPlan from './locales/id/trainingPlan.json';
 import idUserManagement from './locales/id/userManagement.json';
 import idCompetencyTemplate from './locales/id/competencyTemplate.json';
+import idCompetencyTags from './locales/id/competencyTags.json';
 import idCompetencyTeam from './locales/id/competencyTeam.json';
 import idCompetencyApprovals from './locales/id/competencyApprovals.json';
 import idActivityLog from './locales/id/activityLog.json';
@@ -120,6 +122,7 @@ i18n
                 trainingPlan: enTrainingPlan,
                 userManagement: enUserManagement,
                 competencyTemplate: enCompetencyTemplate,
+                competencyTags: enCompetencyTags,
                 competencyTeam: enCompetencyTeam,
                 competencyApprovals: enCompetencyApprovals,
                 activityLog: enActivityLog,
@@ -154,6 +157,7 @@ i18n
                 trainingPlan: idTrainingPlan,
                 userManagement: idUserManagement,
                 competencyTemplate: idCompetencyTemplate,
+                competencyTags: idCompetencyTags,
                 competencyTeam: idCompetencyTeam,
                 competencyApprovals: idCompetencyApprovals,
                 activityLog: idActivityLog,

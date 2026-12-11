@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { API_BASE_URL } from '../config';
 import type { CompetencyTemplate, CompetencyStandardOverride } from '../types';
 import CompetencyScaleLegend from './CompetencyScaleLegend';
+import CompetencyRecommendations from './CompetencyRecommendations';
 import { KNOWN_SECTION_TYPES, buildPeriodOptions, getMatchedCompetencies, groupByType, computeSummary, type Period } from '../utils/competency';
 
 export const parsePeriodString = (value?: string | null): Period | null => {
@@ -301,6 +302,10 @@ const CompetencyAssessmentView = ({ employeeId, isSupervisor, initialPeriod, onL
                             <p className="text-sm font-semibold text-slate-600">{t('notes.label')}</p>
                             <p className="text-sm text-slate-700 whitespace-pre-wrap">{notes}</p>
                         </div>
+                    )}
+
+                    {summary.gapCount > 0 && (
+                        <CompetencyRecommendations employeeId={employeeId} quarter={selectedQuarter} year={selectedYear} />
                     )}
                 </div>
             )}

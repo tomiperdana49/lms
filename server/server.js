@@ -5808,9 +5808,224 @@ app.post('/api/training/:id/approve', async (req, res) => {
 });
 
 // --- MEETINGS ---
+// --- COMPETENCY TAGS ---
+// Learning (internal session, Training Plan, online module, external training) is tagged with the
+// employee competencies it develops, picked from the competency catalogue by name. A competency gap
+// (leader's Aktual below the position's Standard) then points at the learning tagged with it.
+const COMPETENCY_TAG_SOURCES = ['meeting', 'training_plan', 'course', 'external_training'];
+const COMPETENCY_TAG_LIMIT = 20;
+
+// undefined/null (field not sent) -> null, meaning "leave the tags as they are".
+const normalizeCompetencyTags = (value) => {
+    if (!Array.isArray(value)) return null;
+    const seen = new Set();
+    const out = [];
+    for (const v of value) {
+        const name = String(v ?? '').trim().slice(0, 255);
+        if (!name || seen.has(name.toLowerCase())) continue;
+        seen.add(name.toLowerCase());
+        out.push(name);
+    }
+    return out.slice(0, COMPETENCY_TAG_LIMIT);
+};
+
+const saveCompetencyTags = async (sourceType, sourceId, value) => {
+    const tags = normalizeCompetencyTags(value);
+    if (tags === null || !sourceId || !COMPETENCY_TAG_SOURCES.includes(sourceType)) return;
+    await query('DELETE FROM competency_tags WHERE source_type = ? AND source_id = ?', [sourceType, sourceId]);
+    if (tags.length > 0) {
+        await query('INSERT IGNORE INTO competency_tags (source_type, source_id, competency_name) VALUES ?',
+            [tags.map(name => [sourceType, sourceId, name])]);
+    }
+};
+
+const deleteCompetencyTags = (sourceType, sourceId) =>
+    query('DELETE FROM competency_tags WHERE source_type = ? AND source_id = ?', [sourceType, sourceId])
+        .catch(err => console.error('[COMPETENCY TAGS] Cleanup failed:', err.message));
+
+// Adds competency_tags: string[] to each row (matched on row.id).
+const withCompetencyTags = async (sourceType, rows) => {
+    if (!Array.isArray(rows) || rows.length === 0) return rows;
+    const tagRows = await query('SELECT source_id, competency_name FROM competency_tags WHERE source_type = ? ORDER BY competency_name', [sourceType]);
+    const byId = new Map();
+    for (const t of tagRows) {
+        if (!byId.has(t.source_id)) byId.set(t.source_id, []);
+        byId.get(t.source_id).push(t.competency_name);
+    }
+    return rows.map(r => ({ ...r, competency_tags: byId.get(Number(r.id)) || [] }));
+};
+
+// The catalogue for the tag picker: one entry per competency name, with its type
+// (CORE / FUNCTIONAL / LEADERSHIP) and the positions it applies to.
+app.get('/api/competency-catalog', async (req, res) => {
+    try {
+        const rows = await query(
+            `SELECT kompetensi AS name, MIN(jenis_kompetensi) AS type, GROUP_CONCAT(DISTINCT posisi ORDER BY posisi SEPARATOR ', ') AS positions
+             FROM competency_templates WHERE kompetensi IS NOT NULL AND kompetensi != ''
+             GROUP BY kompetensi ORDER BY kompetensi`
+        );
+        res.json(rows.map(r => ({ name: r.name, type: r.type || '', positions: r.positions || '' })));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+const RECOMMENDATIONS_PER_KIND = 5;
+
+// Competency gaps of one employee for one quarter (default: their latest assessed quarter), each
+// with the learning tagged for it: online modules, upcoming internal sessions, running Training
+// Plans and external trainings colleagues already took. Visible to the employee, their leader and HR.
+app.get('/api/competency-recommendations', async (req, res) => {
+    try {
+        const employeeId = String(req.query.employee_id || req.user?.employee_id || '').trim();
+        const empty = { period: null, gaps: [], idp_plan_id: null, idp_actions: [], can_add_to_idp: false, is_self: false };
+        if (!employeeId) return res.json(empty);
+        const isSelf = String(req.user?.employee_id || '') === employeeId;
+        const isHR = isHRRole(req.user?.role);
+        if (!isSelf && !isHR) {
+            const subordinates = await findSubordinateEmployeeIds(req.user?.employee_id);
+            if (!subordinates.map(String).includes(employeeId)) return res.status(403).json({ error: 'Not allowed to view this employee' });
+        }
+
+        let quarter = Number(req.query.quarter) || null;
+        let year = Number(req.query.year) || null;
+        if (!quarter || !year) {
+            const [latest] = await query(
+                'SELECT quarter, year FROM competency_assessments WHERE employee_id = ? ORDER BY year DESC, quarter DESC LIMIT 1',
+                [employeeId]
+            );
+            if (!latest) return res.json(empty);
+            quarter = latest.quarter;
+            year = latest.year;
+        }
+
+        const [employee] = await querySimAsset('SELECT job_position, email FROM employees WHERE id_employee = ?', [employeeId]);
+        const jobPosition = employee?.job_position || '';
+        const scoreRows = await query(
+            `SELECT a.actual_score, t.kompetensi, t.jenis_kompetensi, t.standar_jabatan, o.standard_score AS override_score
+             FROM competency_assessments a
+             JOIN competency_templates t ON t.id = a.competency_template_id
+             LEFT JOIN competency_standard_overrides o
+                ON o.position = ? AND o.competency_type = t.jenis_kompetensi AND o.competency_name = t.kompetensi
+             WHERE a.employee_id = ? AND a.quarter = ? AND a.year = ?`,
+            [jobPosition, employeeId, quarter, year]
+        );
+        const gaps = scoreRows
+            .map(r => ({
+                competency_name: r.kompetensi,
+                competency_type: r.jenis_kompetensi || '',
+                standard: r.override_score ?? r.standar_jabatan,
+                actual: r.actual_score,
+            }))
+            .filter(g => g.standard !== null && g.standard !== undefined && Number(g.actual) < Number(g.standard))
+            .map(g => ({ ...g, gap: Number(g.standard) - Number(g.actual) }))
+            .sort((a, b) => b.gap - a.gap || a.competency_name.localeCompare(b.competency_name));
+
+        // Current-year IDP the recommendations can be added to (only by its owner or HR).
+        const idpYear = nowInWib().getUTCFullYear();
+        const [idp] = await query(
+            'SELECT id FROM idp_plans WHERE employee_id = ? AND period_year = ? ORDER BY id DESC LIMIT 1',
+            [employeeId, idpYear]
+        );
+        const idpPlanId = idp && !(await isArchivedIdp(idp.id)) ? idp.id : null;
+        const idpActions = idpPlanId
+            ? (await query('SELECT action_description FROM idp_action_items WHERE idp_id = ?', [idpPlanId])).map(r => r.action_description)
+            : [];
+        const base = { period: { quarter, year }, idp_plan_id: idpPlanId, idp_actions: idpActions, can_add_to_idp: !!idpPlanId && (isSelf || isHR), is_self: isSelf };
+        if (gaps.length === 0) return res.json({ ...base, gaps: [] });
+
+        const names = gaps.map(g => g.competency_name);
+        const tagRows = await query('SELECT source_type, source_id, competency_name FROM competency_tags WHERE competency_name IN (?)', [names]);
+        const idsOf = (type) => [...new Set(tagRows.filter(t => t.source_type === type).map(t => t.source_id))];
+        const todayYmd = formatWibDate(nowInWib());
+
+        const courseIds = idsOf('course');
+        const courses = courseIds.length ? await query('SELECT id, title, duration FROM courses WHERE id IN (?)', [courseIds]) : [];
+        const passedCourses = new Set(courseIds.length ? (await query(
+            `SELECT DISTINCT course_id FROM quiz_results
+             WHERE employee_id = ? AND course_id IN (?) AND module_id IS NULL AND quiz_type = 'POST' AND score >= 80`,
+            [employeeId, courseIds]
+        )).map(r => r.course_id) : []);
+
+        const meetingIds = idsOf('meeting');
+        const sessions = meetingIds.length ? await query(
+            `SELECT id, title, DATE_FORMAT(date, '%Y-%m-%d') AS date, time, type, location, guests_json FROM meetings
+             WHERE id IN (?) AND deleted_at IS NULL AND date >= ? ORDER BY date ASC`,
+            [meetingIds, todayYmd]
+        ) : [];
+        const employeeEmail = String(employee?.email || '').toLowerCase();
+        const isInvited = (s) => {
+            try {
+                const emails = (JSON.parse(s.guests_json || '{}').emails || []).map(e => String(e).toLowerCase());
+                return !!employeeEmail && emails.includes(employeeEmail);
+            } catch { return false; }
+        };
+
+        const planIds = idsOf('training_plan');
+        const plans = planIds.length ? await query(
+            `SELECT id, title, DATE_FORMAT(period_start, '%Y-%m-%d') AS period_start, DATE_FORMAT(period_end, '%Y-%m-%d') AS period_end
+             FROM training_plans WHERE id IN (?) AND deleted_at IS NULL AND period_end >= ? ORDER BY period_start ASC`,
+            [planIds, todayYmd]
+        ) : [];
+
+        const externalIds = idsOf('external_training');
+        const externals = externalIds.length ? await query(
+            `SELECT id, employee_id, category, title, vendor, location, registration_fee, start_date FROM external_training_requests
+             WHERE id IN (?) AND deleted_at IS NULL AND status IN ('Approved', 'Processed') ORDER BY start_date DESC`,
+            [externalIds]
+        ) : [];
+
+        const taggedWith = (type, name) => new Set(tagRows.filter(t => t.source_type === type && t.competency_name === name).map(t => t.source_id));
+        const result = gaps.map(g => {
+            const courseSet = taggedWith('course', g.competency_name);
+            const meetingSet = taggedWith('meeting', g.competency_name);
+            const planSet = taggedWith('training_plan', g.competency_name);
+            const externalSet = taggedWith('external_training', g.competency_name);
+            // Same training taken by several colleagues shows once, with how many took it.
+            const externalGroups = new Map();
+            for (const x of externals.filter(x => externalSet.has(x.id))) {
+                const key = `${String(x.title).trim().toLowerCase()}|${String(x.vendor || '').trim().toLowerCase()}`;
+                const group = externalGroups.get(key);
+                if (group) { group.participants.add(String(x.employee_id)); continue; }
+                externalGroups.set(key, {
+                    id: x.id, title: x.title, vendor: x.vendor || '', category: x.category || '', location: x.location || '',
+                    registration_fee: Number(x.registration_fee) || 0, participants: new Set([String(x.employee_id)]),
+                });
+            }
+            return {
+                ...g,
+                courses: courses.filter(c => courseSet.has(c.id))
+                    .map(c => ({ id: c.id, title: c.title, duration: c.duration || '', completed: passedCourses.has(c.id) }))
+                    .sort((a, b) => Number(a.completed) - Number(b.completed))
+                    .slice(0, RECOMMENDATIONS_PER_KIND),
+                sessions: sessions.filter(s => meetingSet.has(s.id)).slice(0, RECOMMENDATIONS_PER_KIND)
+                    .map(s => ({ id: s.id, title: s.title, date: s.date, time: s.time || '', type: s.type || '', location: s.location || '', invited: isInvited(s) })),
+                plans: plans.filter(p => planSet.has(p.id)).slice(0, RECOMMENDATIONS_PER_KIND),
+                externals: [...externalGroups.values()].slice(0, RECOMMENDATIONS_PER_KIND)
+                    .map(x => ({ ...x, participants: x.participants.size, taken_by_me: x.participants.has(employeeId) })),
+            };
+        });
+        res.json({ ...base, gaps: result });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Prefill for "request this external training" from a recommendation: the public details of an
+// approved, competency-tagged request (no cost breakdown, no employee data).
+app.get('/api/external-training/:id/template', async (req, res) => {
+    try {
+        const [row] = await query(
+            `SELECT r.id, r.category, r.title, r.vendor, r.location, r.registration_fee FROM external_training_requests r
+             WHERE r.id = ? AND r.deleted_at IS NULL AND r.status IN ('Approved', 'Processed')
+               AND EXISTS (SELECT 1 FROM competency_tags t WHERE t.source_type = 'external_training' AND t.source_id = r.id)`,
+            [Number(req.params.id)]
+        );
+        if (!row) return res.status(404).json({ error: 'Not found' });
+        const tags = (await query("SELECT competency_name FROM competency_tags WHERE source_type = 'external_training' AND source_id = ? ORDER BY competency_name", [row.id])).map(t => t.competency_name);
+        res.json({ ...row, registration_fee: Number(row.registration_fee) || 0, competency_tags: tags });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.get('/api/meetings', async (req, res) => {
     try {
-        const meetings = await query('SELECT * FROM meetings WHERE deleted_at IS NULL');
+        const meetings = await withCompetencyTags('meeting', await query('SELECT * FROM meetings WHERE deleted_at IS NULL'));
         const mapped = meetings.map(m => ({
             ...m,
             description: m.agenda, // Map agenda to description for frontend
@@ -6087,6 +6302,7 @@ app.post('/api/meetings', async (req, res) => {
 
         await syncMeetingClosedAt(result.insertId);
         if (m.training_plan_id) await setMeetingTrainingPlan(result.insertId, m.training_plan_id);
+        await saveCompetencyTags('meeting', result.insertId, m.competency_tags);
         const newMeeting = { ...m, id: result.insertId, guests };
 
         if (guests.emails.length > 0) {
@@ -6408,6 +6624,7 @@ app.put('/api/meetings/:id', async (req, res) => {
         );
         await syncMeetingClosedAt(id);
         if (has('training_plan_id')) await setMeetingTrainingPlan(id, m.training_plan_id);
+        if (has('competency_tags')) await saveCompetencyTags('meeting', Number(id), m.competency_tags);
 
         const updated = await query('SELECT * FROM meetings WHERE id = ?', [id]);
         const r = updated[0];
@@ -6430,8 +6647,9 @@ app.put('/api/meetings/:id', async (req, res) => {
             }
         }
 
+        const [withTags] = await withCompetencyTags('meeting', [r]);
         res.json({
-            ...r,
+            ...withTags,
             description: r.agenda,
             guests: r.guests_json ? (typeof r.guests_json === 'string' ? JSON.parse(r.guests_json) : r.guests_json) : undefined,
             costReport: r.cost_report_json ? (typeof r.cost_report_json === 'string' ? JSON.parse(r.cost_report_json) : r.cost_report_json) : undefined,
@@ -6939,7 +7157,7 @@ app.get('/api/training-plans', async (req, res) => {
     try {
         if (!requireHR(req, res)) return;
         const rows = await query(`SELECT ${TRAINING_PLAN_COLUMNS} FROM training_plans WHERE deleted_at IS NULL ORDER BY period_start DESC, title ASC`);
-        res.json(rows.map(mapTrainingPlanRow));
+        res.json(await withCompetencyTags('training_plan', rows.map(mapTrainingPlanRow)));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -6961,8 +7179,9 @@ app.get('/api/training-plans/:id', async (req, res) => {
             )).map(e => [String(e.id_employee), e]));
             summary.self_registered_outside = summary.self_registered_outside.map(p => ({ ...(people.get(p.id_employee) || { full_name: p.id_employee }), ...p }));
         }
+        const [planWithTags] = await withCompetencyTags('training_plan', [plan]);
         res.json({
-            ...plan,
+            ...planWithTags,
             ...summary,
             sessions: sessions.map(s => ({
                 id: s.id, title: s.title, date: s.date, time: s.time, host: s.host, location: s.location, type: s.type,
@@ -6985,6 +7204,7 @@ app.post('/api/training-plans', async (req, res) => {
             [p.title, JSON.stringify(p.trainers), p.competency_type, JSON.stringify(p.branches), p.target_label, JSON.stringify(p.audience), p.schedule_note,
                 p.period_start, p.period_end, JSON.stringify(p.schedule_rules), JSON.stringify(p.monthly_targets), by, by]
         );
+        await saveCompetencyTags('training_plan', result.insertId, req.body.competency_tags);
         const plan = await getTrainingPlan(result.insertId);
         res.json({ ...plan, auto_linked_sessions: await autoLinkTrainingPlanSessions(plan) });
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -7003,6 +7223,7 @@ app.put('/api/training-plans/:id', async (req, res) => {
             [p.title, JSON.stringify(p.trainers), p.competency_type, JSON.stringify(p.branches), p.target_label, JSON.stringify(p.audience), p.schedule_note,
                 p.period_start, p.period_end, JSON.stringify(p.schedule_rules), JSON.stringify(p.monthly_targets), req.user?.name || req.user?.email || null, existing.id]
         );
+        await saveCompetencyTags('training_plan', existing.id, req.body.competency_tags);
         const plan = await getTrainingPlan(existing.id);
         res.json({ ...plan, auto_linked_sessions: await autoLinkTrainingPlanSessions(plan) });
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -7721,7 +7942,8 @@ app.get('/api/courses', async (req, res) => {
         );
         const completionCounts = {};
         completionRows.forEach(row => { completionCounts[row.course_id] = row.cnt; });
-        const combined = courses.map(c => mapCourse(c, modules, completionCounts));
+        const combined = (await withCompetencyTags('course', courses.map(c => mapCourse(c, modules, completionCounts))))
+            .map(({ competency_tags, ...c }) => ({ ...c, competencyTags: competency_tags }));
         res.json(combined);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -7797,6 +8019,7 @@ app.post('/api/courses', async (req, res) => {
         );
         const courseId = result.insertId;
         console.log("CREATED COURSE ID:", courseId);
+        await saveCompetencyTags('course', courseId, c.competencyTags);
 
         // Insert modules if any
         if (c.modules && c.modules.length > 0) {
@@ -7861,6 +8084,7 @@ app.put('/api/courses/:id', async (req, res) => {
             'UPDATE courses SET title = ?, category = ?, description = ?, duration = ?, assessment_data = ?, entry_pre_test_data = ? WHERE id = ?',
             updateParams
         );
+        if (updateResult.affectedRows > 0) await saveCompetencyTags('course', Number(id), c.competencyTags);
 
         console.log(`[UPDATE] Course ID ${id} result:`, updateResult.affectedRows, "rows affected");
 
@@ -7974,6 +8198,7 @@ app.delete('/api/courses/:id', async (req, res) => {
         );
 
         await query('DELETE FROM courses WHERE id = ?', [id]);
+        deleteCompetencyTags('course', Number(id));
 
         // Without this, quiz_results/progress rows outlive the course and show up as
         // "Unknown Course" in Quiz Report and similar views.
@@ -8505,6 +8730,7 @@ app.post('/api/external-training/request', async (req, res) => {
             (employee_id, employee_name, category, title, start_date, end_date, registration_fee, attachment_link, vendor, location, payment_method, cc_employee_ids)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [employee_id, employee_name, category, title, toMysqlDatetime(start_date), toMysqlDatetime(end_date), registration_fee || 0, attachment_link || '', vendor || '', location || '', payment_method || null, Array.isArray(cc_employee_ids) && cc_employee_ids.length > 0 ? JSON.stringify(cc_employee_ids) : null]);
+        await saveCompetencyTags('external_training', result.insertId, req.body.competency_tags);
 
         res.json({ success: true, id: result.insertId });
 
@@ -8612,7 +8838,7 @@ app.get('/api/external-training/my-requests', async (req, res) => {
             WHERE r.employee_id = ? AND r.deleted_at IS NULL
             ORDER BY r.created_at DESC
         `;
-        const rows = await query(queryStr, [employee_id]);
+        const rows = await withCompetencyTags('external_training', await query(queryStr, [employee_id]));
         res.json(rows.map(parseExternalTrainingRow));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -8822,7 +9048,7 @@ app.get('/api/external-training/cc-budget-notices', async (req, res) => {
 // 5. Admin views all requests
 app.get('/api/external-training/all', async (req, res) => {
     try {
-        const rows = await query(`SELECT * FROM external_training_requests WHERE deleted_at IS NULL ORDER BY created_at DESC`);
+        const rows = await withCompetencyTags('external_training', await query(`SELECT * FROM external_training_requests WHERE deleted_at IS NULL ORDER BY created_at DESC`));
         res.json(rows.map(parseExternalTrainingRow));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -8885,7 +9111,8 @@ app.put('/api/external-training/:id/request', async (req, res) => {
         const result = await query(sql, params);
         if (!result.affectedRows) return res.status(409).json({ error: 'The request was just decided by the leader.' });
         if (attachment_link !== undefined) cleanupReplacedAttachment(row.attachment_link, attachment_link);
-        const [updated] = await query('SELECT * FROM external_training_requests WHERE id = ?', [row.id]);
+        await saveCompetencyTags('external_training', row.id, req.body.competency_tags);
+        const [updated] = await withCompetencyTags('external_training', await query('SELECT * FROM external_training_requests WHERE id = ?', [row.id]));
         res.json(parseExternalTrainingRow(updated));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -8999,6 +9226,7 @@ app.post('/api/external-training/hr-process', async (req, res) => {
 
         await query(sql, params);
         if (attachment_link !== undefined) cleanupReplacedAttachment(prevAttachmentLink, attachment_link);
+        await saveCompetencyTags('external_training', Number(id), req.body.competency_tags);
         reconcileExternalTrainingNusawork(id);
 
         // The linked Post Training Evaluation template only goes live once this request is
@@ -9050,6 +9278,7 @@ app.post('/api/external-training/hr-update-details', async (req, res) => {
             set('attachment_link = ?', attachment_link || '');
         }
 
+        await saveCompetencyTags('external_training', Number(id), req.body.competency_tags);
         if (params.length === 0) return res.json({ success: true });
 
         sql += ` WHERE id = ?`;
@@ -10059,6 +10288,29 @@ app.post('/api/idp/:id/review', async (req, res) => {
 
 // 9. Toggle/annotate a single action item. The mandatory learning-hours row tracks automatically
 // (via computeLearningStats) and can't have its completion flipped manually.
+// Adds one action item to an IDP - the "Tambahkan ke IDP" button on a competency-gap
+// recommendation. Only the plan's owner or HR; the plan's status is kept, like editing it in place.
+app.post('/api/idp/:id/action-items', async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        const [plan] = await query('SELECT id, employee_id FROM idp_plans WHERE id = ?', [id]);
+        if (!plan) return res.status(404).json({ error: 'IDP not found' });
+        const isOwner = String(req.user?.employee_id || '') === String(plan.employee_id);
+        if (!isOwner && !isHRRole(req.user?.role)) return res.status(403).json({ error: 'Only the IDP owner or HR can add actions' });
+        if (await isArchivedIdp(id)) return res.status(403).json({ error: IDP_ARCHIVED_ERROR });
+        const description = String(req.body.action_description || '').trim().slice(0, 2000);
+        if (!description) return res.status(400).json({ error: 'action_description is required' });
+        const [dup] = await query('SELECT id FROM idp_action_items WHERE idp_id = ? AND action_description = ? LIMIT 1', [id, description]);
+        if (dup) return res.status(409).json({ error: 'This action is already in the IDP', id: dup.id });
+        const [{ next }] = await query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM idp_action_items WHERE idp_id = ?', [id]);
+        const result = await query(
+            'INSERT INTO idp_action_items (idp_id, action_description, target_time, is_mandatory, is_completed, notes, sort_order) VALUES (?, ?, ?, 0, 0, ?, ?)',
+            [id, description, String(req.body.target_time || '').trim().slice(0, 100), String(req.body.notes || '').trim().slice(0, 2000), next]
+        );
+        res.json({ success: true, id: result.insertId });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.patch('/api/idp/action-items/:itemId', async (req, res) => {
     try {
         const { itemId } = req.params;
@@ -10987,6 +11239,7 @@ app.put('/api/external-training/:id', async (req, res) => {
             deleteLocalUpload(prevCertificateLink);
         }
         if (attachment_link !== undefined) cleanupReplacedAttachment(prevAttachmentLink, attachment_link);
+        await saveCompetencyTags('external_training', Number(id), req.body.competency_tags);
 
         // Settlement happens after the request is already Processed - HR can attach or swap the PTE
         // form at this point too (mirrors Internal Training letting HR edit pte_form_id via Edit

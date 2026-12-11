@@ -95,6 +95,8 @@ export interface Course {
     modules: Module[];
     assessment?: Quiz; // Final Post-test
     preAssessment?: Quiz; // Final Pre-test
+    // Competency catalogue names the module develops (see CompetencyTagPicker).
+    competencyTags?: string[];
     completedAt?: string | null;
     isAssessmentPassed?: boolean;
     preScore?: number | null;
@@ -196,6 +198,8 @@ export interface Meeting {
     training_hours?: number;
     competency_type?: string;
     competency_name?: string;
+    // Competency catalogue names this session develops (see CompetencyTagPicker).
+    competency_tags?: string[];
     participation_type?: string;
     vendor?: string;
     training_gr_type?: string;  // ESG/HSE/Other
@@ -326,6 +330,8 @@ export interface Asset {
 
 export interface ExternalTrainingRequest {
     id: number;
+    // Competency catalogue names the training develops (see CompetencyTagPicker).
+    competency_tags?: string[];
     employee_id?: string;
     employee_name?: string;
     category?: string;

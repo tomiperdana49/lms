@@ -6,6 +6,7 @@ import type { Course, Module, Quiz } from '../types';
 import PopupNotification from './PopupNotification';
 import ConfirmationModal from './ConfirmationModal';
 import { moduleDurationSeconds, parseDriveFileId, parseYoutubeId } from '../utils/moduleVideo';
+import CompetencyTagPicker from './CompetencyTagPicker';
 
 interface CompletionEntry {
     employeeId: string | null;
@@ -256,7 +257,7 @@ const OnlineModulesManager = () => {
                     const errorData = await res.json().catch(() => ({}));
                     throw new Error(errorData.error || errorData.message || 'Failed to save');
                 }
-                savedCourse = await res.json();
+                savedCourse = { ...(await res.json()), competencyTags: editingCourse.competencyTags || [] };
                 console.log("SAVED NEW COURSE:", savedCourse);
                 setCourses([...courses, savedCourse]);
             } else {
@@ -269,7 +270,7 @@ const OnlineModulesManager = () => {
                     const errorData = await res.json().catch(() => ({}));
                     throw new Error(errorData.error || errorData.message || 'Failed to update');
                 }
-                savedCourse = await res.json();
+                savedCourse = { ...(await res.json()), competencyTags: editingCourse.competencyTags || [] };
                 console.log("SAVED UPDATED COURSE:", savedCourse);
                 setCourses(courses.map(c => c.id === savedCourse.id ? savedCourse : c));
             }
@@ -339,6 +340,10 @@ const OnlineModulesManager = () => {
                                         </div>
                                     </div>
                                 </div>
+                                <CompetencyTagPicker
+                                    value={editingCourse.competencyTags || []}
+                                    onChange={names => setEditingCourse({ ...editingCourse, competencyTags: names })}
+                                />
                             </section>
 
                             {/* Section 2: Course Entry Pre-Test (MANDATORY START) */}
