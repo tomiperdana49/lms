@@ -89,9 +89,30 @@ const ParticipantPreview = ({ training }: { training: PublicTraining }) => {
 // Public, no-login board for office TVs (/upcoming-training): the next scheduled internal
 // trainings, refreshed every few minutes, with today's sessions - and any running right now -
 // called out.
+// The board key (?key=) is remembered on the TV and taken out of the address bar.
+const BOARD_KEY_STORAGE = 'upcoming_training_key';
+const readBoardKey = () => {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('key');
+    try {
+        if (fromUrl) {
+            localStorage.setItem(BOARD_KEY_STORAGE, fromUrl);
+            params.delete('key');
+            const rest = params.toString();
+            window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : ''));
+            return fromUrl;
+        }
+        return localStorage.getItem(BOARD_KEY_STORAGE) || '';
+    } catch {
+        return fromUrl || '';
+    }
+};
+
 const UpcomingTrainingBoard = () => {
     const [trainings, setTrainings] = useState<PublicTraining[] | null>(null);
     const [failed, setFailed] = useState(false);
+    const [unauthorized, setUnauthorized] = useState(false);
+    const [boardKey] = useState(readBoardKey);
     // The clock follows the server's time: each load re-measures how far the TV's clock is off,
     // and the clock ticks on from there between loads.
     const clockOffsetRef = useRef(0);
@@ -101,8 +122,9 @@ const UpcomingTrainingBoard = () => {
     useEffect(() => {
         document.title = 'Upcoming Training - LMS Nusa';
         const load = () => {
-            fetch(`${API_BASE_URL}/api/public/upcoming-training`)
+            fetch(`${API_BASE_URL}/api/public/upcoming-training`, { headers: boardKey ? { 'X-Board-Key': boardKey } : {} })
                 .then(res => {
+                    setUnauthorized(res.status === 401);
                     if (!res.ok) return Promise.reject(new Error(`HTTP ${res.status}`));
                     const serverTime = Number(res.headers.get('X-Server-Time'));
                     if (serverTime > 0) {
@@ -120,7 +142,7 @@ const UpcomingTrainingBoard = () => {
         const clock = setInterval(() => setNow(Date.now() + clockOffsetRef.current), 30 * 1000);
         const reload = setTimeout(() => window.location.reload(), FULL_RELOAD_MS);
         return () => { clearInterval(refresh); clearInterval(clock); clearTimeout(reload); };
-    }, []);
+    }, [boardKey]);
 
     useEffect(() => {
         const el = scrollRef.current;
@@ -201,7 +223,7 @@ const UpcomingTrainingBoard = () => {
 
             <main ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-6 sm:px-10 lg:px-14 pb-8" style={{ scrollbarWidth: 'none' }}>
                 {trainings === null ? (
-                    <p className="text-center text-xl text-indigo-200 mt-24">{failed ? 'Gagal memuat jadwal training. Mencoba lagi...' : 'Memuat jadwal training...'}</p>
+                    <p className="text-center text-xl text-indigo-200 mt-24">{unauthorized ? 'Key tidak valid. Buka halaman ini dengan link lengkap (?key=...) dari HR.' : failed ? 'Gagal memuat jadwal training. Mencoba lagi...' : 'Memuat jadwal training...'}</p>
                 ) : visible.length === 0 ? (
                     <div className="flex flex-col items-center justify-center text-center mt-24 gap-4">
                         <CalendarDays size={72} className="text-indigo-300" />

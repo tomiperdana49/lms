@@ -6062,8 +6062,20 @@ const shortEmployeeName = (employee) => {
     return words.find(w => w.replace(/\./g, '').length > 1) || words[0] || '';
 };
 
+// The board needs a shared key when UPCOMING_TRAINING_KEY is set in .env: the TV opens
+// /upcoming-training?key=<key> and the page sends it as X-Board-Key. Unset = open, as before.
+const hasUpcomingTrainingKey = (req) => {
+    const expected = String(process.env.UPCOMING_TRAINING_KEY || '');
+    if (!expected) return true;
+    const given = Buffer.from(String(req.get('X-Board-Key') || ''));
+    const want = Buffer.from(expected);
+    return given.length === want.length && crypto.timingSafeEqual(given, want);
+};
+if (!process.env.UPCOMING_TRAINING_KEY) console.warn('[UPCOMING TRAINING] UPCOMING_TRAINING_KEY is not set - the /upcoming-training board is open to anyone with the link.');
+
 app.get('/api/public/upcoming-training', async (req, res) => {
     try {
+        if (!hasUpcomingTrainingKey(req)) return res.status(401).json({ error: 'Invalid board key' });
         const rows = await query(
             `SELECT id, title, DATE_FORMAT(date, '%Y-%m-%d') AS date, time, type, location, host, employee_id AS host_employee_id, guests_json
              FROM meetings
