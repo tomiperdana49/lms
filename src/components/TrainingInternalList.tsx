@@ -43,9 +43,6 @@ import InternalCertificateTemplate from './InternalCertificateTemplate';
 import TrainingPlanManager, { type TrainingPlan, type TrainingPlanManagerHandle } from './TrainingPlanManager';
 import CompetencyTagPicker from './CompetencyTagPicker';
 
-// Competency types of the employee competency catalogue - a session's type follows its tags.
-const COMPETENCY_TYPE_OPTIONS = ['CORE', 'FUNCTIONAL', 'LEADERSHIP'];
-
 const renderTextWithLinks = (text: string) => {
     if (!text) return null;
     const urlRegex = /(https?:\/\/[^\s]+)/g;
@@ -3695,18 +3692,14 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                                     </div>
                                 </div>
 
-                                {/* Competency: picked from the employee competency catalogue; the type follows the first pick */}
+                                {/* Competency name: picked from the employee competency catalogue; the type stays the training's own category */}
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <div className="md:col-span-2">
                                         <CompetencyTagPicker
                                             label={t('createModal.competencyNameLabel')}
                                             value={formData.competency_tags}
                                             legacyText={formData.competency_name}
-                                            onChange={(names, selected) => setFormData(fd => ({
-                                                ...fd,
-                                                competency_tags: names,
-                                                competency_type: selected[0]?.type || fd.competency_type
-                                            }))}
+                                            onChange={names => setFormData(fd => ({ ...fd, competency_tags: names }))}
                                         />
                                     </div>
                                     <div>
@@ -3717,12 +3710,10 @@ const TrainingInternalList = ({ userRole, user, isManagementMode }: TrainingInte
                                             onChange={e => setFormData({ ...formData, competency_type: e.target.value })}
                                         >
                                             <option value="">{t('createModal.selectTypePlaceholder')}</option>
-                                            {COMPETENCY_TYPE_OPTIONS.map(type => (
-                                                <option key={type} value={type}>{t(`types.${type}`, { ns: 'competencyTags' })}</option>
-                                            ))}
-                                            {formData.competency_type && !COMPETENCY_TYPE_OPTIONS.includes(formData.competency_type) && (
-                                                <option value={formData.competency_type}>{formData.competency_type}</option>
-                                            )}
+                                            <option value="Behavioral">{t('createModal.competencyBehavioral')}</option>
+                                            <option value="Core">{t('createModal.competencyCore')}</option>
+                                            <option value="Technical/Functional">{t('createModal.competencyTechnical')}</option>
+                                            <option value="Managerial">{t('createModal.competencyManagerial')}</option>
                                         </select>
                                     </div>
                                 </div>
